@@ -182,6 +182,12 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>받은 채팅에 보낸 사람 이름을 어떻게 보일지. 귓속말 대상 등에는 늘 전체 이름을 쓴다</summary>
     public SenderNameStyle SenderNameStyle { get; set; } = SenderNameStyle.Full;
 
+    /// <summary>
+    /// 보낸 한국어 글 (오래된 것부터, 최대 <see cref="AetheryteChat.SentHistory.MaxCount"/>개). 보내기 입력칸의 위·아래 화살표와
+    /// 자동완성이 쓴다 (<see cref="AetheryteChat.SentHistory"/>)
+    /// </summary>
+    public List<string> SentHistory { get; set; } = [];
+
     public void Save() => Plugin.PluginInterface.SavePluginConfig(this);
 
     public const int CurrentVersion = 1;

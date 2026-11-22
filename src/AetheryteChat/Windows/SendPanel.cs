@@ -31,6 +31,15 @@ internal sealed class SendPanel(Plugin plugin)
     private bool _focusInput;            // 다음에 그릴 때 한국어 입력칸에 포커스를 준다
     private bool _inputActive;           // 지난 프레임에 한국어 입력칸에 글을 쓰고 있었는지
     private long _inputActiveAt;         // 마지막으로 입력칸에 있던 시각 (Environment.TickCount64)
+    private readonly SentHistory _history = new(plugin.Configuration);
+    private int _historyIndex = -1;      // 위·아래 화살표로 불러온 보낸 글의 위치. -1 이면 불러오지 않았다(직접 입력 중)
+    private bool _cursorAtEnd;           // 입력칸의 커서가 글 끝에 있는지 — 끝에 있을 때만 자동완성 안내를 보인다
+    private ImGui.ImGuiInputTextCallbackPtrDelegate? _inputCallback;
+
+    // Enter 는 번역·보내기, 위·아래 화살표는 보낸 글 불러오기, Tab 은 자동완성. Always·Edit 는 커서 위치·직접 고친 것을 보려고
+    private const ImGuiInputTextFlags InputFlags = ImGuiInputTextFlags.EnterReturnsTrue
+        | ImGuiInputTextFlags.CallbackHistory | ImGuiInputTextFlags.CallbackCompletion
+        | ImGuiInputTextFlags.CallbackEdit | ImGuiInputTextFlags.CallbackAlways;
 
     /// <summary>단축키로 입력칸에 가려고 기다리는 중인지. 채팅 아래에 붙였으면 받은 채팅 창이 채팅 탭을 연다</summary>
     public bool FocusPending => _focusInput;
@@ -62,19 +71,22 @@ internal sealed class SendPanel(Plugin plugin)
             ImGui.SetKeyboardFocusHere(); // 바로 아래 입력칸
         }
 
+        _inputCallback ??= OnInputCallback;
         bool enter;
         if (compact)
         {
             ImGui.SetNextItemWidth(-1);
-            enter = ImGui.InputTextWithHint("##ko", "한국어로 입력하고 Enter", ref _koreanInput, 500, ImGuiInputTextFlags.EnterReturnsTrue);
+            enter = ImGui.InputTextWithHint("##ko", "한국어로 입력하고 Enter", ref _koreanInput, 500, InputFlags, _inputCallback);
         }
         else
         {
             ImGuiHelpers.ScaledDummy(8); // 설정 탭처럼 묶음 사이를 띄운다
             ImGui.TextUnformatted("한국어");
             ImGui.SetNextItemWidth(-1);
-            enter = ImGui.InputText("##ko", ref _koreanInput, 500, ImGuiInputTextFlags.EnterReturnsTrue);
+            enter = ImGui.InputText("##ko", ref _koreanInput, 500, InputFlags, _inputCallback);
         }
+        if (ImGui.IsItemActive() && _cursorAtEnd && _historyIndex < 0 && _history.Suggest(_koreanInput) is { } suggestion)
+            DrawSuggestion(_koreanInput, suggestion);
 
         // 입력칸에 있는 동안 단축키를 한 번 더 누르면 빠져나온다. 단축키가 Ctrl+Enter 면 입력칸이 Enter 로도 받으므로
         // 번역·보내기로 넘어가지 않게 한다
@@ -146,6 +158,83 @@ internal sealed class SendPanel(Plugin plugin)
             WrappedText.Draw(sendError, ErrorColor);
         if (_sendStatus.Length > 0)
             WrappedText.Draw(_sendStatus, _sendStatusIsError ? ErrorColor : DimColor);
+    }
+
+    /// <summary>
+    /// 한국어 입력칸의 콜백. 위·아래 화살표로 보낸 글을 불러오고, Tab 으로 자동완성 안내의 글을 채운다.
+    /// ImGui 는 한 프레임에 한 가지 일(화살표·Tab·고침·그 밖)로만 부르므로 커서 위치는 어느 경우든 끝에서 다시 본다
+    /// </summary>
+    private int OnInputCallback(ImGuiInputTextCallbackDataPtr data)
+    {
+        switch (data.EventFlag)
+        {
+            case ImGuiInputTextFlags.CallbackHistory:
+                RecallHistory(data, data.EventKey == ImGuiKey.UpArrow ? -1 : 1);
+                break;
+            case ImGuiInputTextFlags.CallbackCompletion:
+                if (_historyIndex < 0 && _history.Suggest(BufferText(data)) is { } suggestion)
+                    ReplaceBuffer(data, suggestion);
+                break;
+            case ImGuiInputTextFlags.CallbackEdit:
+                _historyIndex = -1; // 불러온 글을 고치면 다시 입력하는 글로 본다 — 다음 위 화살표는 가장 최근 글부터
+                break;
+        }
+        _cursorAtEnd = data.CursorPos == data.BufTextLen && !data.HasSelection();
+        return 0;
+    }
+
+    /// <summary>
+    /// 보낸 글을 불러온다. step 이 -1 이면 이전(위 화살표), 1 이면 다음(아래 화살표).
+    /// 가장 오래된 글에서 위로 가면 그대로 두고, 가장 최근 글에서 아래로 가면 입력칸을 비운다
+    /// </summary>
+    private void RecallHistory(ImGuiInputTextCallbackDataPtr data, int step)
+    {
+        var items = _history.Items;
+        if (items.Count == 0)
+            return;
+
+        int index;
+        if (step < 0)
+            index = _historyIndex < 0 ? items.Count - 1 : Math.Max(0, _historyIndex - 1);
+        else if (_historyIndex < 0)
+            return; // 불러오지 않은 채 아래로 가면 입력하던 글을 지우지 않는다
+        else
+            index = _historyIndex + 1 < items.Count ? _historyIndex + 1 : -1;
+
+        _historyIndex = index;
+        ReplaceBuffer(data, index < 0 ? "" : items[index]);
+    }
+
+    private static string BufferText(ImGuiInputTextCallbackDataPtr data) =>
+        System.Text.Encoding.UTF8.GetString(data.BufTextSpan[..data.BufTextLen]);
+
+    /// <summary>입력칸의 글을 text 로 바꾸고 커서를 끝에 둔다</summary>
+    private static void ReplaceBuffer(ImGuiInputTextCallbackDataPtr data, string text)
+    {
+        data.DeleteChars(0, data.BufTextLen);
+        data.InsertChars(0, text);
+        data.CursorPos = data.BufTextLen;
+        data.SelectionStart = data.SelectionEnd = data.CursorPos;
+    }
+
+    /// <summary>
+    /// 입력한 글 바로 뒤에 자동완성으로 채워질 나머지를 흐린 글자로 겹쳐 그린다. 바로 앞 컨트롤이 입력칸이어야 한다.
+    /// 입력한 글이 칸보다 길어 옆으로 밀렸으면 그릴 자리를 알 수 없어 그리지 않는다
+    /// </summary>
+    private static void DrawSuggestion(string typed, string suggestion)
+    {
+        var padding = ImGui.GetStyle().FramePadding;
+        var min = ImGui.GetItemRectMin();
+        var max = ImGui.GetItemRectMax();
+        var right = max.X - padding.X;
+        var pos = new System.Numerics.Vector2(min.X + padding.X + ImGui.CalcTextSize(typed).X, min.Y + padding.Y);
+        if (pos.X >= right)
+            return;
+
+        var drawList = ImGui.GetWindowDrawList();
+        drawList.PushClipRect(min, new System.Numerics.Vector2(right, max.Y), true);
+        drawList.AddText(pos, ImGui.GetColorU32(DimColor), suggestion[typed.Length..]);
+        drawList.PopClipRect();
     }
 
     private void DrawTranslationCheck(bool stale, bool compact)
@@ -450,6 +539,8 @@ internal sealed class SendPanel(Plugin plugin)
         else
         {
             // 보낸 글은 받은 채팅에 [내가 쓴 글] 로 돌아오므로 알림 줄 없이 처음 크기로 돌아간다
+            _history.Add(sent.Korean);
+            _historyIndex = -1;
             _koreanInput = "";
             Reset();
         }
