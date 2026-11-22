@@ -490,7 +490,7 @@ internal sealed class MainWindow : StyledWindow, IDisposable
         }
         WrappedText.Draw(
             "Windows 11 의 한국어 입력기는 알트탭으로 게임에 돌아올 때마다 영어로 바뀝니다. 켜 두면 게임을 떠나기 전의 " +
-            "한/영 상태로 되돌립니다.",
+            "한/영 상태로 되돌리고, 영문이 전각으로 나오거나 일본어 입력처럼 바뀐 상태도 바로잡습니다.",
             DimColor);
     }
 

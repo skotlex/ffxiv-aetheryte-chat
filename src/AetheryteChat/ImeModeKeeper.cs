@@ -10,6 +10,7 @@ namespace AetheryteChat;
 /// 입력칸 모두 한/영 키를 다시 눌러야 한글이 된다 (이 플러그인과 상관없이 생긴다).
 /// 이전 버전 IME 에서는 생기지 않지만, 그쪽은 한글 조합 중 스페이스에서 글자가 겹쳐 들어가 쓸 수 없다.
 /// 게임 창에 있는 동안 매 프레임 한/영 상태를 적어 두었다가, 돌아온 뒤 잠깐 동안 달라져 있으면 적어 둔 상태로 바꾼다.
+/// 돌아온 직후 변환 상태에 전각·일본어 비트가 끼어 있으면 함께 지운다.
 /// 한국어 자판일 때만 손대고, 돌아온 뒤 사용자가 한/영 키를 누르면 그 선택을 따른다
 /// </summary>
 internal sealed partial class ImeModeKeeper(Func<bool> enabled)
@@ -103,11 +104,14 @@ internal sealed partial class ImeModeKeeper(Func<bool> enabled)
             if (_restoreLeft > 0)
             {
                 _restoreLeft--;
-                if (hangul != _savedHangul)
+                // 돌아온 직후 변환 상태에 전각(0x8)이나 가타카나·로마자 같은 일본어 IME 비트, 0xFFFF 같은 엉뚱한 값이
+                // 들어 있을 때가 있다 (플러그인이 쓰기 전부터). 그대로 두면 한글이 일본어 입력처럼 되거나 영문이 전각으로
+                // 나오므로, 한국어 IME 에서 뜻이 있는 한글 비트만 남긴다
+                var restored = _savedHangul ? ImeCmodeNative : 0;
+                if (hangul != _savedHangul || conversion != restored)
                 {
                     if (_savedOpen && !open)
                         ImmSetOpenStatus(context, true);
-                    var restored = _savedHangul ? conversion | ImeCmodeNative : conversion & ~ImeCmodeNative;
                     ImmSetConversionStatus(context, restored, sentence);
                     ImmGetConversionStatus(context, out var after, out _);
                     Plugin.Log.Information(
