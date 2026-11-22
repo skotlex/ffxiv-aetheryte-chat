@@ -29,6 +29,13 @@ internal sealed class SentHistory(Configuration config)
         config.Save();
     }
 
+    /// <summary>기록을 모두 지운다 (설정의 '보낸 글 기록 지우기')</summary>
+    public void Clear()
+    {
+        List.Clear();
+        config.Save();
+    }
+
     /// <summary>
     /// 지금까지 입력한 글로 시작하는 가장 최근의 보낸 글. 입력이 비었거나 공백뿐이면, 또는 더 이어질 글이 없으면 null
     /// </summary>

@@ -47,6 +47,16 @@ internal sealed class SendPanel(Plugin plugin)
     /// <summary>다음에 그릴 때 이 화면이 든 창을 앞으로 가져오고 한국어 입력칸에 포커스를 준다</summary>
     public void RequestFocus() => _focusInput = true;
 
+    /// <summary>남아 있는 보낸 글 기록 수 (설정 화면에 보인다)</summary>
+    public int HistoryCount => _history.Items.Count;
+
+    /// <summary>보낸 글 기록을 모두 지운다. 화살표로 불러오던 중이었어도 처음부터 다시 시작한다</summary>
+    public void ClearHistory()
+    {
+        _history.Clear();
+        _historyIndex = -1;
+    }
+
     /// <summary>
     /// 게임 쪽에서 본 단축키를 무시할지 — 입력칸에 있는 동안은 이 화면이 단축키를 받아 포커스를 푼다.
     /// 시각도 보는 것은 채팅 탭을 떠나 이 화면을 그리지 않게 되어도 '입력 중' 이 남지 않게 하려는 것
@@ -192,6 +202,8 @@ internal sealed class SendPanel(Plugin plugin)
         var items = _history.Items;
         if (items.Count == 0)
             return;
+        if (_historyIndex >= items.Count)
+            _historyIndex = -1; // 그사이 기록이 줄었으면 처음부터
 
         int index;
         if (step < 0)

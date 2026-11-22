@@ -371,6 +371,10 @@ internal sealed class MainWindow : StyledWindow, IDisposable
             ImGui.TextColored(DimColor, "복사했습니다");
     }
 
+    // '기록 지우기' 를 한 번 누른 시각 (Environment.TickCount64). 이 시간 안에 한 번 더 누르면 지운다
+    private long _clearHistoryAskedAt;
+    private const long ClearHistoryConfirmMs = 3000;
+
     private static readonly (SendPanelPlacement Placement, string Label)[] Placements =
     [
         (SendPanelPlacement.BelowChat, "채팅 아래"),
@@ -465,6 +469,44 @@ internal sealed class MainWindow : StyledWindow, IDisposable
             DimColor);
     }
 
+    /// <summary>
+    /// 보낸 글 기록(↑·↓ 불러오기, 자동완성)을 지우는 버튼. 잘못 눌러 지우지 않게 한 번 누르면 확인 버튼으로 바뀌고,
+    /// 잠시 안 누르면 되돌아간다
+    /// </summary>
+    private void DrawSentHistory()
+    {
+        var panel = Owner.SendPanel;
+        var count = panel.HistoryCount;
+        ImGui.TextUnformatted("보낸 글 기록");
+
+        var confirming = Environment.TickCount64 - _clearHistoryAskedAt < ClearHistoryConfirmMs;
+        var label = confirming ? "한 번 더 누르면 지웁니다###clearHistory" : "기록 지우기###clearHistory";
+        using (ImRaii.Disabled(count == 0))
+        {
+            if (ImGui.Button(label))
+            {
+                if (confirming)
+                {
+                    panel.ClearHistory();
+                    _clearHistoryAskedAt = 0;
+                }
+                else
+                {
+                    _clearHistoryAskedAt = Environment.TickCount64;
+                }
+            }
+        }
+        var countText = $"{count}개";
+        Layout.SameLineIfFits(Layout.TextWidth(countText));
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextColored(DimColor, countText);
+
+        WrappedText.Draw(
+            "한국어 입력칸에서 ↑·↓ 로 불러오고, 입력할 때 흐린 글자로 이어 보여 주는 글입니다. " +
+            $"보낸 한국어 글을 최근 {SentHistory.MaxCount}개까지 이 컴퓨터의 플러그인 설정 파일에 남깁니다.",
+            DimColor);
+    }
+
     /// <summary>게임 채팅창이 보일 때만 이 창을 보일지</summary>
     private static void DrawShowOnlyWithGameChat(Configuration config)
     {
@@ -508,6 +550,10 @@ internal sealed class MainWindow : StyledWindow, IDisposable
         ImGuiHelpers.ScaledDummy(8);
 
         DrawFocusHotkey(config);
+
+        ImGuiHelpers.ScaledDummy(8);
+
+        DrawSentHistory();
 
         ImGuiHelpers.ScaledDummy(8);
 
