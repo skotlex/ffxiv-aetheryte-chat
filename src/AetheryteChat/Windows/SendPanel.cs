@@ -89,6 +89,11 @@ internal sealed class SendPanel(Plugin plugin)
             ReleaseFocus();
             plugin.WaitHotkeyKeyUp(); // 누르고 있는 동안 게임 쪽에서 다시 들어가지 않게
         }
+        else if (_inputActive && ChannelHotkeys.Pressed() is { } channelHotkey)
+        {
+            // 입력칸에 있는 동안은 게임이 키를 받지 못하므로 게임의 채널 단축키를 여기서 대신 처리한다
+            ApplyChannelHotkey(channelHotkey);
+        }
 
         var korean = _koreanInput.Trim();
 
@@ -318,6 +323,67 @@ internal sealed class SendPanel(Plugin plugin)
             ImGui.InputTextWithHint("##tellTarget", "이름 성@서버", ref _tellTarget, 64);
         }
         return selected;
+    }
+
+    /// <summary>
+    /// 게임의 채널 단축키를 눌렀을 때 채널을 고른다. 가입하지 않은 링크셸처럼 목록에 없는 채널은 그대로 둔다.
+    /// 다음 프레임에 채널 목록 상자가 바뀐 채널을 보여 준다
+    /// </summary>
+    private void ApplyChannelHotkey(ChannelHotkey hotkey)
+    {
+        var channels = SendChannels.Build();
+        switch (hotkey.Kind)
+        {
+            case ChannelHotkeyKind.Channel:
+                if (channels.Any(c => c.Key == hotkey.ChannelKey))
+                    _channelKey = hotkey.ChannelKey;
+                break;
+            case ChannelHotkeyKind.LinkshellCycle:
+                CycleChannel(channels, "ls", hotkey.Step);
+                break;
+            case ChannelHotkeyKind.CrossWorldLinkshellCycle:
+                CycleChannel(channels, "cwls", hotkey.Step);
+                break;
+            case ChannelHotkeyKind.Reply:
+                CycleTellTarget(hotkey.Step);
+                break;
+        }
+    }
+
+    /// <summary>
+    /// 키가 prefix 로 시작하는 채널(가입한 링크셸)을 차례로 넘긴다. 지금 그 종류가 아니면 첫 번째(이전 방향이면 마지막)로 간다
+    /// </summary>
+    private void CycleChannel(List<SendChannel> channels, string prefix, int step)
+    {
+        var keys = channels.Where(c => c.Key.StartsWith(prefix, StringComparison.Ordinal)).Select(c => c.Key).ToList();
+        if (keys.Count == 0)
+            return;
+        var index = keys.IndexOf(_channelKey);
+        _channelKey = index < 0
+            ? step > 0 ? keys[0] : keys[^1]
+            : keys[(index + step + keys.Count) % keys.Count];
+    }
+
+    /// <summary>
+    /// 귓속말로 바꾸고 받는 사람을 최근 귓속말 상대로 채운다. 이미 귓속말이면 게임처럼 그 전(또는 다음) 상대로 넘긴다
+    /// </summary>
+    private void CycleTellTarget(int step)
+    {
+        var history = ChannelHotkeys.TellHistory();
+        if (history.Count == 0 && plugin.ChatListener.LastTellSender is { } last)
+            history.Add(last);
+
+        var wasTell = _channelKey == SendChannel.TellKey;
+        _channelKey = SendChannel.TellKey;
+        if (history.Count == 0)
+            return;
+
+        var index = wasTell
+            ? history.FindIndex(h => string.Equals(h, _tellTarget.Trim(), StringComparison.OrdinalIgnoreCase))
+            : -1;
+        _tellTarget = index < 0
+            ? step > 0 ? history[0] : history[^1]
+            : history[(index + step + history.Count) % history.Count];
     }
 
     /// <summary>
