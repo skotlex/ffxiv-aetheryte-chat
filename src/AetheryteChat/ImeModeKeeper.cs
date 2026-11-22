@@ -30,12 +30,17 @@ internal sealed partial class ImeModeKeeper(Func<bool> enabled)
     private bool _waitingContext;
     private int _restoreLeft;
 
+    // 진단용: 알트탭 뒤 영문이 전각으로 나오는 증상의 원인을 찾으려고 IME 상태가 바뀔 때마다 로그에 남긴다
+    private string _lastTrace = "";
+
     /// <summary>게임 스레드에서 매 프레임 (IME 함수는 창을 만든 스레드에서 불러야 한다)</summary>
     public void Update(IFramework framework)
     {
         var active = IsForeground();
         if (!active)
         {
+            if (_active)
+                Plugin.Log.Information("[IME] 게임 창을 떠남");
             _active = false;
             _waitingContext = false;
             _restoreLeft = 0;
@@ -46,30 +51,48 @@ internal sealed partial class ImeModeKeeper(Func<bool> enabled)
             _active = true;
             if (_saved && enabled())
                 _waitingContext = true;
+            Plugin.Log.Information($"[IME] 게임 창으로 돌아옴 — 되돌리기 {(enabled() ? "켜짐" : "꺼짐")}, " +
+                                   $"적어 둔 상태 {(_saved ? $"open={_savedOpen} 한글={_savedHangul}" : "없음")}");
         }
 
+        var layout = GetKeyboardLayout(0);
         if (!IsKoreanLayout())
+        {
+            Trace($"자판 {layout:X8} (한국어 아님)");
             return;
+        }
 
         // 돌아온 뒤 사용자가 한/영 키를 눌렀으면 그대로 둔다
         if ((_waitingContext || _restoreLeft > 0) && (GetAsyncKeyState(VkHangul) & 0x8000) != 0)
         {
+            Plugin.Log.Information("[IME] 되돌리는 중에 한/영 키가 눌려 되돌리기를 멈춤");
             _waitingContext = false;
             _restoreLeft = 0;
         }
 
         var window = FocusedWindow();
         if (window == 0)
+        {
+            Trace($"자판 {layout:X8}, 포커스 창 없음");
             return;
+        }
         var context = ImmGetContext(window);
         if (context == 0)
+        {
+            Trace($"자판 {layout:X8}, 창 {window:X}, HIMC 없음");
             return;
+        }
         try
         {
             if (!ImmGetConversionStatus(context, out var conversion, out var sentence))
+            {
+                Trace($"자판 {layout:X8}, 창 {window:X}, 변환 상태를 읽지 못함");
                 return;
+            }
             var open = ImmGetOpenStatus(context);
             var hangul = open && (conversion & ImeCmodeNative) != 0;
+            Trace($"자판 {layout:X8}, 창 {window:X}, open={open}, " +
+                  $"conversion=0x{conversion:X} [{DescribeConversion(conversion)}], sentence=0x{sentence:X}");
 
             if (_waitingContext)
             {
@@ -86,6 +109,10 @@ internal sealed partial class ImeModeKeeper(Func<bool> enabled)
                         ImmSetOpenStatus(context, true);
                     var restored = _savedHangul ? conversion | ImeCmodeNative : conversion & ~ImeCmodeNative;
                     ImmSetConversionStatus(context, restored, sentence);
+                    ImmGetConversionStatus(context, out var after, out _);
+                    Plugin.Log.Information(
+                        $"[IME] 되돌림 ({RestoreFrames - _restoreLeft}번째 프레임): open {open}→{(_savedOpen || open)}, " +
+                        $"conversion 0x{conversion:X}→0x{restored:X} 로 씀, 다시 읽은 값 0x{after:X} [{DescribeConversion(after)}]");
                 }
                 return; // 되돌리는 동안에는 바뀐 상태를 적어 두지 않는다
             }
@@ -98,6 +125,31 @@ internal sealed partial class ImeModeKeeper(Func<bool> enabled)
         {
             ImmReleaseContext(window, context);
         }
+    }
+
+    /// <summary>진단용: 직전에 남긴 상태와 다를 때만 로그에 남긴다 (매 프레임 같은 줄이 쌓이지 않게)</summary>
+    private void Trace(string state)
+    {
+        if (state == _lastTrace)
+            return;
+        _lastTrace = state;
+        Plugin.Log.Information($"[IME] {state}");
+    }
+
+    /// <summary>IME_CMODE_* 비트를 이름으로 풀어 쓴다</summary>
+    private static string DescribeConversion(int conversion)
+    {
+        (int Bit, string Name)[] flags =
+        [
+            (0x1, "NATIVE(한글)"), (0x2, "KATAKANA"), (0x8, "FULLSHAPE(전각)"), (0x10, "ROMAN"),
+            (0x20, "CHARCODE"), (0x40, "HANJACONVERT"), (0x80, "SOFTKBD"), (0x100, "NOCONVERSION"),
+            (0x200, "EUDC"), (0x400, "SYMBOL"), (0x800, "FIXED"),
+        ];
+        var names = flags.Where(f => (conversion & f.Bit) != 0).Select(f => f.Name).ToList();
+        var known = flags.Aggregate(0, (all, f) => all | f.Bit);
+        if ((conversion & ~known) != 0)
+            names.Add($"기타 0x{conversion & ~known:X}");
+        return names.Count == 0 ? "ALPHANUMERIC(영문)" : string.Join(" ", names);
     }
 
     /// <summary>지금 앞에 있는 창이 이 게임(Dalamud 의 분리된 ImGui 창 포함)인지</summary>
