@@ -35,6 +35,7 @@ internal sealed class SendPanel(Plugin plugin)
     private int _historyIndex = -1;      // 위·아래 화살표로 불러온 보낸 글의 위치. -1 이면 불러오지 않았다(직접 입력 중)
     private bool _cursorAtEnd;           // 입력칸의 커서가 글 끝에 있는지 — 끝에 있을 때만 자동완성 안내를 보인다
     private string _typed = "";          // 입력칸에 보이는 글 (조합 중인 한글 포함) — 자동완성 안내를 이것으로 찾는다
+    private bool _completeHistory;       // 이번 프레임에 자동완성 키를 눌렀다 — 입력칸 콜백에서 채운다
     private ImGui.ImGuiInputTextCallbackPtrDelegate? _inputCallback;
 
     // 보낼 일본어 속 정형문 표시와 짝지을 정형문 (표시의 차례대로)
@@ -101,6 +102,10 @@ internal sealed class SendPanel(Plugin plugin)
         }
 
         _inputCallback ??= OnInputCallback;
+        // 입력칸에 있는 동안 자동완성 키를 눌렀으면 이번 프레임의 콜백에서 채운다 (Tab 이면 정형문 Tab 콜백이 맡는다)
+        var config = plugin.Configuration;
+        _completeHistory = _inputActive && !HistoryCompleteIsTab
+                           && KeyPressed(config.HistoryCompleteKey, config.HistoryCompleteModifier);
         bool enter;
         if (compact)
         {
@@ -115,10 +120,11 @@ internal sealed class SendPanel(Plugin plugin)
             enter = ImGui.InputText("##ko", ref _koreanInput, 500, InputFlags, _inputCallback);
         }
         var inputActive = ImGui.IsItemActive();
-        if (inputActive && _cursorAtEnd && _historyIndex < 0 && !CandidatesOpen && _history.Suggest(_typed) is { } suggestion)
+        if (inputActive && _cursorAtEnd && _historyIndex < 0 && !CandidatesOpen
+            && config.HistoryCompleteKey != VirtualKey.NO_KEY && _history.Suggest(_typed) is { } suggestion)
             DrawSuggestion(_typed, suggestion);
 
-        // 입력칸에 있는 동안 단축키를 한 번 더 누르면 빠져나온다. 단축키가 Ctrl+Enter 면 입력칸이 Enter 로도 받으므로
+        // 입력칸에 있는 동안 단축키를 한 번 더 누르면 빠져나온다. 단축키가 Shift+Enter 처럼 Enter 를 쓰면 입력칸이 Enter 로도 받으므로
         // 번역·보내기로 넘어가지 않게 한다
         var releaseByHotkey = _inputActive && HotkeyPressed();
         _inputActive = inputActive;
@@ -213,7 +219,8 @@ internal sealed class SendPanel(Plugin plugin)
     }
 
     /// <summary>
-    /// 한국어 입력칸의 콜백. 위·아래 화살표로 보낸 글을 불러오고, Tab 으로 정형문 후보를 띄우거나 자동완성 안내의 글을 채운다.
+    /// 한국어 입력칸의 콜백. 위·아래 화살표로 보낸 글을 불러오고, Tab 으로 정형문 후보를 띄우고,
+    /// 자동완성 키(기본 Shift+Tab)로 자동완성 안내의 글을 채운다.
     /// 정형문 후보가 떠 있는 동안은 위·아래 화살표로 후보를 고르고 Tab 으로 넣는다.
     /// ImGui 는 한 프레임에 한 가지 일(화살표·Tab·고침·그 밖)로만 부르므로 커서 위치는 어느 경우든 끝에서 다시 본다
     /// </summary>
@@ -227,6 +234,13 @@ internal sealed class SendPanel(Plugin plugin)
             _pendingCursor = -1;
         }
 
+        // 자동완성 키(기본 Shift+Tab)는 입력칸 콜백으로 오지 않아 그리기 전에 본 것을 여기서 채운다
+        if (_completeHistory)
+        {
+            _completeHistory = false;
+            CompleteHistory(data);
+        }
+
         switch (data.EventFlag)
         {
             case ImGuiInputTextFlags.CallbackHistory:
@@ -236,11 +250,11 @@ internal sealed class SendPanel(Plugin plugin)
                     RecallHistory(data, data.EventKey == ImGuiKey.UpArrow ? -1 : 1);
                 break;
             case ImGuiInputTextFlags.CallbackCompletion:
-                // 정형문 후보가 있으면 정형문이 먼저, 없을 때만 보낸 글 자동완성
+                // Tab 은 정형문. 자동완성 키도 Tab 으로 정했으면 정형문 후보가 없을 때만 자동완성
                 if (CandidatesOpen)
                     InsertCandidate(data);
-                else if (!OpenCandidates(data) && _historyIndex < 0 && _history.Suggest(BufferText(data)) is { } suggestion)
-                    ReplaceBuffer(data, suggestion);
+                else if (!OpenCandidates(data) && HistoryCompleteIsTab)
+                    CompleteHistory(data);
                 break;
             case ImGuiInputTextFlags.CallbackEdit:
                 _historyIndex = -1; // 불러온 글을 고치면 다시 입력하는 글로 본다 — 다음 위 화살표는 가장 최근 글부터
@@ -756,19 +770,37 @@ internal sealed class SendPanel(Plugin plugin)
     /// 이번 프레임에 설정의 단축키를 눌렀는지 ImGui 로 본다. 입력칸에 있는 동안은 Dalamud 가 키를 게임에 넘기지 않아
     /// 게임 쪽 키 상태(IKeyState)로는 보이지 않는다. 길게 눌러 생긴 반복 입력은 세지 않는다
     /// </summary>
-    private bool HotkeyPressed()
+    private bool HotkeyPressed() => KeyPressed(plugin.Configuration.FocusInputKey, plugin.Configuration.FocusInputModifier);
+
+    /// <summary>
+    /// 이번 프레임에 [같이 누르는 키] + [키] 를 눌렀는지 ImGui 로 본다. 같이 누르는 키는 고른 것만 눌려 있어야 한다.
+    /// 키가 NO_KEY 면 늘 false
+    /// </summary>
+    private static bool KeyPressed(VirtualKey virtualKey, VirtualKey modifier)
     {
-        var config = plugin.Configuration;
-        if (config.FocusInputKey == VirtualKey.NO_KEY)
+        if (virtualKey == VirtualKey.NO_KEY)
             return false;
-        var key = ImGuiHelpers.VirtualKeyToImGuiKey(config.FocusInputKey);
+        var key = ImGuiHelpers.VirtualKeyToImGuiKey(virtualKey);
         if (key == ImGuiKey.None || !ImGui.IsKeyPressed(key, false))
             return false;
         var io = ImGui.GetIO();
-        var modifier = config.FocusInputModifier;
         return io.KeyCtrl == (modifier == VirtualKey.CONTROL)
                && io.KeyShift == (modifier == VirtualKey.SHIFT)
                && io.KeyAlt == (modifier == VirtualKey.MENU);
+    }
+
+    /// <summary>
+    /// 보낸 글 자동완성 키가 같이 누르는 키 없는 Tab 인지. 그때는 정형문 Tab 과 같은 키라, 정형문 후보가 없을 때만 자동완성한다
+    /// (ImGui 는 같이 누르는 키 없는 Tab 만 입력칸 콜백으로 넘긴다)
+    /// </summary>
+    private bool HistoryCompleteIsTab =>
+        plugin.Configuration.HistoryCompleteKey == VirtualKey.TAB && plugin.Configuration.HistoryCompleteModifier == VirtualKey.NO_KEY;
+
+    /// <summary>입력한 글로 시작하는 가장 최근 보낸 글로 입력칸을 채운다 (흐린 글자로 보이던 것)</summary>
+    private void CompleteHistory(ImGuiInputTextCallbackDataPtr data)
+    {
+        if (_historyIndex < 0 && _history.Suggest(BufferText(data)) is { } suggestion)
+            ReplaceBuffer(data, suggestion);
     }
 
     private void Send(string channelKey, string prefix)

@@ -381,10 +381,170 @@ internal sealed class MainWindow : StyledWindow, IDisposable
         (SendPanelPlacement.SeparateWindow, "별도 창"),
     ];
 
+    // 설정 탭의 이름표들 — 묶음마다 표를 따로 그려도 이름표 열의 폭을 같게 맞추려고 한곳에 모은다
+    private const string PlacementLabel = "보내기 위치";
+    private const string HideWithChatLabel = "채팅창과 같이 숨기기";
+    private const string FocusHotkeyLabel = "입력칸 단축키";
+    private const string HistoryHotkeyLabel = "자동완성 단축키";
+    private const string AutoTranslateLabel = "정형문";
+    private const string SentHistoryLabel = "보낸 글 기록";
+    private const string KeepImeLabel = "한/영 상태 되돌리기";
+    private const string ShowOriginalLabel = "원문 같이 보기";
+    private const string SenderNameLabel = "보낸 사람 이름";
+    private const string UnreadDotLabel = "새 대화 점 색";
+    private const string TranslateChannelsLabel = "번역할 채널";
+
+    private static readonly string[] FormLabels =
+    [
+        PlacementLabel, HideWithChatLabel, FocusHotkeyLabel, HistoryHotkeyLabel, AutoTranslateLabel, SentHistoryLabel,
+        KeepImeLabel, ShowOriginalLabel, SenderNameLabel, UnreadDotLabel, TranslateChannelsLabel,
+    ];
+
+    private const string HelpMark = "(?)";
+
+    /// <summary>
+    /// 설정 탭: 묶음(창·한국어 입력·받은 채팅·채팅 탭)마다 제목 줄 아래에 [이름표 (?)] [컨트롤] 표를 둔다.
+    /// 설명은 (?) 에 마우스를 올리면 보인다 — 설명을 모두 펼쳐 두면 컨트롤이 묻혀 찾기 어렵다
+    /// </summary>
+    private void DrawSettings()
+    {
+        var config = Owner.Configuration;
+
+        DrawSection("창", first: true);
+        using (var form = BeginForm("##windowForm"))
+        {
+            if (form.Success)
+            {
+                FormRow(PlacementLabel, "보내기 화면을 받은 채팅 아래에 붙이거나, 따로 옮기고 크기를 정할 수 있는 창으로 뗍니다.");
+                DrawSendPlacement(config);
+
+                FormRow(HideWithChatLabel,
+                    "켜 두면 로딩 화면, 타이틀·캐릭터 선택 화면처럼 게임 채팅창이 사라지는 동안 이 창도 숨깁니다. " +
+                    "컷신·단체 사진(GPose)·UI 숨기기 중에는 이 설정과 상관없이 숨겨집니다.");
+                DrawCheckbox("##showOnlyWithGameChat", config.ShowOnlyWithGameChat, v => config.ShowOnlyWithGameChat = v, config);
+            }
+        }
+
+        DrawSection("한국어 입력");
+        using (var form = BeginForm("##inputForm"))
+        {
+            if (form.Success)
+            {
+                FormRow(FocusHotkeyLabel,
+                    "게임 화면에서 누르면 보내기 창을 열고 한국어 입력칸으로 갑니다. 입력칸에서 한 번 더 누르거나 글을 보내면 " +
+                    "입력칸에서 빠져나와 바로 게임을 조작할 수 있습니다. 같이 누르는 키 없이 글자 키를 고르면 게임 채팅에 그 글자를 쓸 때도 반응합니다.\n" +
+                    "입력칸에 있는 동안에는 게임 단축키 설정의 채팅 채널 단축키(예: Alt+P 파티, Alt+R 귓속말 답장)로 채널을 바꿀 수 있습니다.");
+                DrawHotkey("focus", config.FocusInputModifier, config.FocusInputKey, (modifier, key) =>
+                {
+                    config.FocusInputModifier = modifier;
+                    config.FocusInputKey = key;
+                }, config);
+
+                FormRow(HistoryHotkeyLabel,
+                    "입력하는 동안 전에 보낸 글 가운데 이어지는 것이 흐린 글자로 보이면, 이 키로 그 글을 채웁니다. " +
+                    "끄면 흐린 글자도 보이지 않습니다. 같이 누르는 키 없이 Tab 을 고르면 정형문 후보가 없을 때만 채웁니다.");
+                DrawHotkey("history", config.HistoryCompleteModifier, config.HistoryCompleteKey, (modifier, key) =>
+                {
+                    config.HistoryCompleteModifier = modifier;
+                    config.HistoryCompleteKey = key;
+                }, config);
+
+                FormRow(AutoTranslateLabel,
+                    "게임 채팅처럼 말을 치고 Tab 을 누르면 자동 번역 정형문 후보가 입력칸 아래에 뜹니다. ↑↓ 로 고르고 Tab·Enter 로 넣습니다. " +
+                    "정형문은 받는 사람 화면에 그 사람의 언어로 보이고, 번역할 때 고치지 않고 그대로 둡니다.");
+                ImGui.AlignTextToFramePadding();
+                ImGui.TextColored(DimColor, "Tab (게임과 같음)");
+
+                FormRow(SentHistoryLabel,
+                    "한국어 입력칸에서 ↑·↓ 로 불러오고, 입력할 때 흐린 글자로 이어 보여 주는 글입니다. " +
+                    $"보낸 한국어 글을 최근 {SentHistory.MaxCount}개까지 이 컴퓨터의 플러그인 설정 파일에 남깁니다.");
+                DrawSentHistory();
+
+                FormRow(KeepImeLabel,
+                    "Windows 11 의 한국어 입력기는 알트탭으로 게임에 돌아올 때마다 영어로 바뀝니다. 켜 두면 게임을 떠나기 전의 " +
+                    "한/영 상태로 되돌리고, 영문이 전각으로 나오거나 일본어 입력처럼 바뀐 상태도 바로잡습니다.");
+                DrawCheckbox("##keepImeMode", config.KeepImeModeOnRefocus, v => config.KeepImeModeOnRefocus = v, config);
+            }
+        }
+
+        DrawSection("받은 채팅");
+        using (var form = BeginForm("##chatForm"))
+        {
+            if (form.Success)
+            {
+                FormRow(ShowOriginalLabel,
+                    "끄면 번역한 줄은 원문 대신 번역문만 보입니다. 원문은 줄에 마우스를 올리면 볼 수 있고, 누르면 복사됩니다.");
+                DrawCheckbox("##showOriginal", config.ShowOriginalText, v => config.ShowOriginalText = v, config);
+
+                FormRow(SenderNameLabel, "받은 채팅에 보이는 이름만 바뀝니다. 귓속말 답장에는 늘 전체 이름을 씁니다.");
+                DrawSenderNameStyle(config);
+
+                FormRow(UnreadDotLabel, "보고 있지 않은 채팅 탭에 새 대화가 오면 탭 이름 옆에 붙는 점의 색입니다.");
+                DrawUnreadDotColor(config);
+
+                FormRow(TranslateChannelsLabel, "끈 채널의 대화도 채팅에는 그대로 보이고, 번역만 하지 않습니다.");
+                DrawTranslateChannels(config);
+            }
+        }
+
+        DrawSection("채팅 탭");
+        DrawChatTabSettings(config);
+    }
+
+    /// <summary>묶음 제목과 그 아래 구분선. 첫 묶음이 아니면 위를 띄운다</summary>
+    private static void DrawSection(string title, bool first = false)
+    {
+        if (!first)
+            ImGuiHelpers.ScaledDummy(10);
+        ImGui.TextColored(TranslationColor, title);
+        ImGui.Separator();
+        ImGuiHelpers.ScaledDummy(2);
+    }
+
+    /// <summary>[이름표] [컨트롤] 두 열의 표. 이름표 열은 설정 탭의 모든 이름표에 맞춘 같은 폭이다</summary>
+    private static ImRaii.TableDisposable BeginForm(string id)
+    {
+        var table = ImRaii.Table(id, 2, ImGuiTableFlags.None);
+        if (table.Success)
+        {
+            var help = ImGui.GetStyle().ItemSpacing.X + Layout.TextWidth(HelpMark);
+            var labelWidth = FormLabels.Max(Layout.TextWidth) + help;
+            ImGui.TableSetupColumn("##label", ImGuiTableColumnFlags.WidthFixed, labelWidth);
+            ImGui.TableSetupColumn("##control", ImGuiTableColumnFlags.WidthStretch);
+        }
+        return table;
+    }
+
+    /// <summary>표의 새 줄: 이름표와 (?) 설명을 그리고 컨트롤 칸으로 옮긴다</summary>
+    private static void FormRow(string label, string help)
+    {
+        ImGui.TableNextRow();
+        ImGui.TableNextColumn();
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted(label);
+        ImGui.SameLine();
+        ImGui.TextColored(DimColor, HelpMark);
+        if (ImGui.IsItemHovered())
+        {
+            using var tooltip = ImRaii.Tooltip();
+            WrappedText.Draw(help, 420 * ImGuiHelpers.GlobalScale);
+        }
+        ImGui.TableNextColumn();
+    }
+
+    /// <summary>켜고 끄는 설정 하나 (이름표는 표의 왼쪽 칸에 있다)</summary>
+    private static void DrawCheckbox(string id, bool value, Action<bool> set, Configuration config)
+    {
+        if (ImGui.Checkbox(id, ref value))
+        {
+            set(value);
+            config.Save();
+        }
+    }
+
     /// <summary>보내기를 받은 채팅 아래에 붙일지, 별도 창으로 뗄지</summary>
     private void DrawSendPlacement(Configuration config)
     {
-        ImGui.TextUnformatted("보내기 위치");
         var current = Placements.FirstOrDefault(p => p.Placement == config.SendPanelPlacement);
         ImGui.SetNextItemWidth(Layout.ComboWidth(Placements.Select(p => p.Label)));
         using var combo = ImRaii.Combo("##sendPlacement", current.Label ?? config.SendPanelPlacement.ToString());
@@ -420,21 +580,19 @@ internal sealed class MainWindow : StyledWindow, IDisposable
         VirtualKey.LBUTTON, VirtualKey.RBUTTON, VirtualKey.MBUTTON, VirtualKey.XBUTTON1, VirtualKey.XBUTTON2,
     ];
 
-    /// <summary>게임 화면에서 한국어 입력칸으로 가는 단축키: [같이 누르는 키] + [키]</summary>
-    private static void DrawFocusHotkey(Configuration config)
+    /// <summary>단축키 하나: [같이 누르는 키] + [키]. 키를 '끔' 으로 고르면 그 단축키를 쓰지 않는다</summary>
+    private static void DrawHotkey(string id, VirtualKey modifier, VirtualKey key, Action<VirtualKey, VirtualKey> set, Configuration config)
     {
-        ImGui.TextUnformatted("한국어 입력칸 단축키");
-
         ImGui.SetNextItemWidth(Layout.ComboWidth(Plugin.HotkeyModifiers.Select(ModifierLabel)));
-        using (var combo = ImRaii.Combo("##hotkeyModifier", ModifierLabel(config.FocusInputModifier)))
+        using (var combo = ImRaii.Combo($"##{id}Modifier", ModifierLabel(modifier)))
         {
             if (combo.Success)
             {
-                foreach (var modifier in Plugin.HotkeyModifiers)
+                foreach (var m in Plugin.HotkeyModifiers)
                 {
-                    if (ImGui.Selectable(ModifierLabel(modifier), modifier == config.FocusInputModifier) && modifier != config.FocusInputModifier)
+                    if (ImGui.Selectable(ModifierLabel(m), m == modifier) && m != modifier)
                     {
-                        config.FocusInputModifier = modifier;
+                        set(m, key);
                         config.Save();
                     }
                 }
@@ -447,40 +605,36 @@ internal sealed class MainWindow : StyledWindow, IDisposable
 
         var keys = Plugin.KeyState.GetValidVirtualKeys().Where(k => !NotHotkeys.Contains(k)).Prepend(VirtualKey.NO_KEY).Distinct().ToList();
         ImGui.SetNextItemWidth(Layout.FitWidth(160 * ImGuiHelpers.GlobalScale));
-        using (var combo = ImRaii.Combo("##hotkeyKey", KeyLabel(config.FocusInputKey)))
+        using (var combo = ImRaii.Combo($"##{id}Key", KeyLabel(key)))
         {
             if (combo.Success)
             {
-                foreach (var key in keys)
+                foreach (var k in keys)
                 {
-                    if (ImGui.Selectable(KeyLabel(key), key == config.FocusInputKey) && key != config.FocusInputKey)
+                    if (ImGui.Selectable(KeyLabel(k), k == key) && k != key)
                     {
-                        config.FocusInputKey = key;
+                        set(modifier, k);
                         config.Save();
                     }
                 }
             }
         }
-
-        WrappedText.Draw(
-            "게임 화면에서 누르면 보내기 창을 열고 한국어 입력칸으로 갑니다. 입력칸에서 한 번 더 누르거나 글을 보내면 " +
-            "입력칸에서 빠져나와 바로 게임을 조작할 수 있습니다. 같이 누르는 키 없이 글자 키를 고르면 게임 채팅에 그 글자를 쓸 때도 반응합니다.\n" +
-            "입력칸에 있는 동안에는 게임 단축키 설정의 채팅 채널 단축키(예: Alt+P 파티, Alt+R 귓속말 답장)로 채널을 바꿀 수 있습니다.",
-            DimColor);
     }
 
     /// <summary>
-    /// 보낸 글 기록(↑·↓ 불러오기, 자동완성)을 지우는 버튼. 잘못 눌러 지우지 않게 한 번 누르면 확인 버튼으로 바뀌고,
+    /// 보낸 글 기록(↑·↓ 불러오기, 자동완성) 수와 지우는 버튼. 잘못 눌러 지우지 않게 한 번 누르면 확인 버튼으로 바뀌고,
     /// 잠시 안 누르면 되돌아간다
     /// </summary>
     private void DrawSentHistory()
     {
         var panel = Owner.SendPanel;
         var count = panel.HistoryCount;
-        ImGui.TextUnformatted("보낸 글 기록");
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextColored(DimColor, $"{count}개");
 
         var confirming = Environment.TickCount64 - _clearHistoryAskedAt < ClearHistoryConfirmMs;
         var label = confirming ? "한 번 더 누르면 지웁니다###clearHistory" : "기록 지우기###clearHistory";
+        Layout.SameLineIfFits(Layout.ButtonWidth(label));
         using (ImRaii.Disabled(count == 0))
         {
             if (ImGui.Button(label))
@@ -496,80 +650,6 @@ internal sealed class MainWindow : StyledWindow, IDisposable
                 }
             }
         }
-        var countText = $"{count}개";
-        Layout.SameLineIfFits(Layout.TextWidth(countText));
-        ImGui.AlignTextToFramePadding();
-        ImGui.TextColored(DimColor, countText);
-
-        WrappedText.Draw(
-            "한국어 입력칸에서 ↑·↓ 로 불러오고, 입력할 때 흐린 글자로 이어 보여 주는 글입니다. " +
-            $"보낸 한국어 글을 최근 {SentHistory.MaxCount}개까지 이 컴퓨터의 플러그인 설정 파일에 남깁니다.",
-            DimColor);
-    }
-
-    /// <summary>게임 채팅창이 보일 때만 이 창을 보일지</summary>
-    private static void DrawShowOnlyWithGameChat(Configuration config)
-    {
-        var only = config.ShowOnlyWithGameChat;
-        if (ImGui.Checkbox("게임 채팅창이 보일 때만 창 표시", ref only))
-        {
-            config.ShowOnlyWithGameChat = only;
-            config.Save();
-        }
-        WrappedText.Draw(
-            "로딩 화면, 타이틀·캐릭터 선택 화면처럼 게임 채팅창이 사라지는 동안은 이 창을 숨깁니다. " +
-            "컷신·단체 사진(GPose)·UI 숨기기 중에는 이 설정과 상관없이 숨겨집니다.",
-            DimColor);
-    }
-
-    /// <summary>알트탭으로 돌아오면 한/영 상태를 되돌릴지</summary>
-    private static void DrawKeepImeMode(Configuration config)
-    {
-        var keep = config.KeepImeModeOnRefocus;
-        if (ImGui.Checkbox("게임에 돌아오면 한/영 상태 되돌리기", ref keep))
-        {
-            config.KeepImeModeOnRefocus = keep;
-            config.Save();
-        }
-        WrappedText.Draw(
-            "Windows 11 의 한국어 입력기는 알트탭으로 게임에 돌아올 때마다 영어로 바뀝니다. 켜 두면 게임을 떠나기 전의 " +
-            "한/영 상태로 되돌리고, 영문이 전각으로 나오거나 일본어 입력처럼 바뀐 상태도 바로잡습니다.",
-            DimColor);
-    }
-
-    private void DrawSettings()
-    {
-        var config = Owner.Configuration;
-
-        DrawSendPlacement(config);
-
-        ImGuiHelpers.ScaledDummy(8);
-
-        DrawShowOnlyWithGameChat(config);
-
-        ImGuiHelpers.ScaledDummy(8);
-
-        DrawFocusHotkey(config);
-
-        ImGuiHelpers.ScaledDummy(8);
-
-        DrawSentHistory();
-
-        ImGuiHelpers.ScaledDummy(8);
-
-        DrawKeepImeMode(config);
-
-        ImGuiHelpers.ScaledDummy(8);
-
-        DrawChatTabSettings(config);
-
-        ImGuiHelpers.ScaledDummy(8);
-
-        DrawChatDisplay(config);
-
-        ImGuiHelpers.ScaledDummy(8);
-
-        DrawTranslateChannels(config);
     }
 
     private static readonly (SenderNameStyle Style, string Label)[] SenderNameStyles =
@@ -580,45 +660,27 @@ internal sealed class MainWindow : StyledWindow, IDisposable
         (SenderNameStyle.Initials, "머리글자 (T. Y.)"),
     ];
 
-    /// <summary>받은 채팅의 보이는 모양: 원문을 같이 보일지, 보낸 사람 이름을 줄일지</summary>
-    private static void DrawChatDisplay(Configuration config)
+    /// <summary>받은 채팅에 보낸 사람 이름을 줄여 보일지</summary>
+    private static void DrawSenderNameStyle(Configuration config)
     {
-        var showOriginal = config.ShowOriginalText;
-        if (ImGui.Checkbox("번역한 줄에 원문도 같이 보기", ref showOriginal))
-        {
-            config.ShowOriginalText = showOriginal;
-            config.Save();
-        }
-        WrappedText.Draw(
-            "끄면 번역한 줄은 원문 대신 번역문만 보입니다. 원문은 줄에 마우스를 올리면 볼 수 있고, 누르면 복사됩니다.",
-            DimColor);
-
-        ImGuiHelpers.ScaledDummy(4);
-
-        ImGui.TextUnformatted("보낸 사람 이름");
         var current = SenderNameStyles.FirstOrDefault(s => s.Style == config.SenderNameStyle);
         ImGui.SetNextItemWidth(Layout.ComboWidth(SenderNameStyles.Select(s => s.Label)));
-        using (var combo = ImRaii.Combo("##senderNameStyle", current.Label ?? config.SenderNameStyle.ToString()))
+        using var combo = ImRaii.Combo("##senderNameStyle", current.Label ?? config.SenderNameStyle.ToString());
+        if (!combo.Success)
+            return;
+        foreach (var (style, label) in SenderNameStyles)
         {
-            if (combo.Success)
+            if (ImGui.Selectable(label, style == config.SenderNameStyle) && style != config.SenderNameStyle)
             {
-                foreach (var (style, label) in SenderNameStyles)
-                {
-                    if (ImGui.Selectable(label, style == config.SenderNameStyle) && style != config.SenderNameStyle)
-                    {
-                        config.SenderNameStyle = style;
-                        config.Save();
-                    }
-                }
+                config.SenderNameStyle = style;
+                config.Save();
             }
         }
-        WrappedText.Draw("받은 채팅에 보이는 이름만 바뀝니다. 귓속말 답장에는 늘 전체 이름을 씁니다.", DimColor);
     }
 
     /// <summary>채팅 탭 목록 — 탭마다 접었다 펼 수 있는 편집 칸. 탭을 오른쪽 클릭한 메뉴와 같은 내용이다</summary>
     private static void DrawChatTabSettings(Configuration config)
     {
-        ImGui.TextUnformatted("채팅 탭");
         WrappedText.Draw(
             "탭마다 보일 채널을 고릅니다. 채팅 탭을 오른쪽 클릭해도 바꿀 수 있습니다. " +
             "탭에서 숨긴 채널도 '번역할 채널' 에 켜 두었으면 번역은 합니다.",
@@ -633,9 +695,6 @@ internal sealed class MainWindow : StyledWindow, IDisposable
         }
         if (ImGui.Button("탭 추가##addChatTabSettings"))
             ChatTabEditor.Add(config);
-
-        ImGuiHelpers.ScaledDummy(2);
-        DrawUnreadDotColor(config);
     }
 
     /// <summary>[색] [초기화] 새 대화 점 색 — 보고 있지 않은 탭에 새 대화가 오면 붙는 점</summary>
@@ -656,11 +715,6 @@ internal sealed class MainWindow : StyledWindow, IDisposable
                 config.Save();
             }
         }
-        const string label = "새 대화 점 색";
-        Layout.SameLineIfFits(Layout.TextWidth(label));
-        ImGui.TextUnformatted(label);
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("보고 있지 않은 채팅 탭에 새 대화가 오면 탭 이름 옆에 붙는 점의 색입니다");
     }
 
     /// <summary>
@@ -669,7 +723,6 @@ internal sealed class MainWindow : StyledWindow, IDisposable
     /// </summary>
     private static void DrawTranslateChannels(Configuration config)
     {
-        ImGui.TextUnformatted("번역할 채널");
         var first = true;
         foreach (var (group, label, _) in TranslateChannels.Groups)
         {

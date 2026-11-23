@@ -145,12 +145,21 @@ public sealed class Configuration : IPluginConfiguration
 
     /// <summary>
     /// 게임 화면에서 보내기의 한국어 입력칸으로 가는 단축키의 키. NO_KEY 면 단축키를 쓰지 않는다.
-    /// 기본은 Ctrl+Enter — 게임의 Enter(채팅 입력)와 짝이 되게
+    /// 기본은 Shift+Enter — 게임의 Enter(채팅 입력)와 짝이 되게
     /// </summary>
     public VirtualKey FocusInputKey { get; set; } = VirtualKey.RETURN;
 
     /// <summary>단축키와 같이 누를 키: NO_KEY(없음)·CONTROL·SHIFT·MENU(Alt)</summary>
-    public VirtualKey FocusInputModifier { get; set; } = VirtualKey.CONTROL;
+    public VirtualKey FocusInputModifier { get; set; } = VirtualKey.SHIFT;
+
+    /// <summary>
+    /// 한국어 입력칸에서 흐린 글자로 보이는 보낸 글 자동완성을 채우는 키. NO_KEY 면 자동완성을 쓰지 않는다.
+    /// 기본은 Shift+Tab — Tab 은 게임처럼 자동 번역 정형문에 쓴다
+    /// </summary>
+    public VirtualKey HistoryCompleteKey { get; set; } = VirtualKey.TAB;
+
+    /// <summary>자동완성 키와 같이 누를 키: NO_KEY(없음)·CONTROL·SHIFT·MENU(Alt)</summary>
+    public VirtualKey HistoryCompleteModifier { get; set; } = VirtualKey.SHIFT;
 
     /// <summary>
     /// 알트탭 등으로 게임에 돌아오면 한/영 상태를 떠나기 전대로 되돌릴지 (<see cref="ImeModeKeeper"/>).
@@ -190,7 +199,7 @@ public sealed class Configuration : IPluginConfiguration
 
     public void Save() => Plugin.PluginInterface.SavePluginConfig(this);
 
-    public const int CurrentVersion = 1;
+    public const int CurrentVersion = 2;
 
     /// <summary>
     /// 번역에 쓸 도구들을 우선순위대로: 1순위 다음에 예비 도구. 1순위를 고르지 않았으면 비어 있다.
@@ -254,6 +263,10 @@ public sealed class Configuration : IPluginConfiguration
             }
             Glossary = null;
         }
+
+        // 입력칸 단축키 기본값을 Ctrl+Enter 에서 Shift+Enter 로 바꿨다. 예전 기본값을 그대로 쓰던 사람만 옮기고, 직접 고른 키는 둔다
+        if (Version < 2 && FocusInputKey == VirtualKey.RETURN && FocusInputModifier == VirtualKey.CONTROL)
+            FocusInputModifier = VirtualKey.SHIFT;
 
         Version = CurrentVersion;
         return true;
