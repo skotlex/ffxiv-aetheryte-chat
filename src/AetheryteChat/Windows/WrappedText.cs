@@ -22,8 +22,48 @@ internal static class WrappedText
     public static void Draw(string text, float width)
     {
         foreach (var line in GetLines(text, width))
-            ImGui.TextUnformatted(line);
+            DrawLine(line);
     }
+
+    /// <summary>
+    /// 한 줄을 그린다. 자동 번역 정형문 화살표(U+E040·U+E041)가 있으면 그 글자만 게임처럼 색을 입힌다 —
+    /// 조각마다 이어 붙여 그려도 ImGui 는 글자 사이 간격을 따로 두지 않아 한 번에 그린 것과 자리가 같다
+    /// </summary>
+    private static void DrawLine(string line)
+    {
+        if (line.IndexOfAny(Markers) < 0)
+        {
+            ImGui.TextUnformatted(line);
+            return;
+        }
+
+        var first = true;
+        var start = 0;
+        for (var i = 0; i < line.Length; i++)
+        {
+            if (UiCommon.AutoTranslateMarkerColor(line[i]) is not { } color)
+                continue;
+            Piece(line[start..i], null, ref first);
+            Piece(line[i].ToString(), color, ref first);
+            start = i + 1;
+        }
+        Piece(line[start..], null, ref first);
+
+        static void Piece(string piece, System.Numerics.Vector4? color, ref bool first)
+        {
+            if (piece.Length == 0)
+                return;
+            if (!first)
+                ImGui.SameLine(0, 0);
+            first = false;
+            if (color is { } c)
+                ImGui.TextColored(c, piece);
+            else
+                ImGui.TextUnformatted(piece);
+        }
+    }
+
+    private static readonly char[] Markers = [AutoTranslateMarkers.Open, AutoTranslateMarkers.Close];
 
     public static void Draw(string text, System.Numerics.Vector4 color)
     {

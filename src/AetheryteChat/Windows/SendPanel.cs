@@ -120,6 +120,7 @@ internal sealed class SendPanel(Plugin plugin)
             enter = ImGui.InputText("##ko", ref _koreanInput, 500, InputFlags, _inputCallback);
         }
         var inputActive = ImGui.IsItemActive();
+        DrawMarkerColors(inputActive ? _typed : _koreanInput);
         if (inputActive && _cursorAtEnd && _historyIndex < 0 && !CandidatesOpen
             && config.HistoryCompleteKey != VirtualKey.NO_KEY && _history.Suggest(_typed) is { } suggestion)
             DrawSuggestion(_typed, suggestion);
@@ -477,6 +478,31 @@ internal sealed class SendPanel(Plugin plugin)
         drawList.PopClipRect();
     }
 
+    /// <summary>
+    /// 입력칸의 정형문 화살표 위에 같은 글자를 게임처럼 색을 입혀 겹쳐 그린다. ImGui 입력칸은 글자마다 색을 줄 수 없다.
+    /// 바로 앞 컨트롤이 입력칸이어야 한다. 글이 칸보다 길어 옆으로 밀렸으면 자리를 알 수 없어 그리지 않는다
+    /// </summary>
+    private static void DrawMarkerColors(string text)
+    {
+        if (!AutoTranslateMarkers.Contains(text))
+            return;
+        var padding = ImGui.GetStyle().FramePadding;
+        var min = ImGui.GetItemRectMin();
+        var max = ImGui.GetItemRectMax();
+        var left = min.X + padding.X;
+        if (left + ImGui.CalcTextSize(text).X > max.X - padding.X)
+            return;
+
+        var drawList = ImGui.GetWindowDrawList();
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (AutoTranslateMarkerColor(text[i]) is not { } color)
+                continue;
+            var x = left + ImGui.CalcTextSize(text.AsSpan(0, i)).X;
+            drawList.AddText(new System.Numerics.Vector2(x, min.Y + padding.Y), ImGui.GetColorU32(color), text[i].ToString());
+        }
+    }
+
     private void DrawTranslationCheck(bool stale, bool compact)
     {
         if (_japanese.Length == 0)
@@ -509,12 +535,13 @@ internal sealed class SendPanel(Plugin plugin)
     private static void DrawLabeled(string label, string text, System.Numerics.Vector4? color)
     {
         ImGui.TextColored(DimColor, label);
+        // 한 줄에 들어가도 WrappedText 로 그린다 — 정형문 화살표에 색을 입히려고
         if (Layout.SameLineIfFits(Layout.TextWidth(text)))
         {
             if (color is { } c)
-                ImGui.TextColored(c, text);
+                WrappedText.Draw(text, c);
             else
-                ImGui.TextUnformatted(text);
+                WrappedText.Draw(text);
             return;
         }
 

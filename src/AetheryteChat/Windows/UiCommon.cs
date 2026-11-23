@@ -14,6 +14,19 @@ internal static class UiCommon
     /// <summary>안 읽은 대화가 있는 채팅 탭의 점</summary>
     public static readonly Vector4 UnreadColor = new(1f, 0.62f, 0.2f, 1f);
 
+    /// <summary>자동 번역 정형문을 여는·닫는 화살표 색 — 게임 채팅처럼 여는 쪽은 초록, 닫는 쪽은 빨강</summary>
+    public static readonly Vector4 AutoTranslateOpenColor = new(0.45f, 0.85f, 0.35f, 1f);
+
+    public static readonly Vector4 AutoTranslateCloseColor = new(0.95f, 0.42f, 0.38f, 1f);
+
+    /// <summary>정형문 화살표면 그 색, 아니면 null</summary>
+    public static Vector4? AutoTranslateMarkerColor(char c) => c switch
+    {
+        AutoTranslateMarkers.Open => AutoTranslateOpenColor,
+        AutoTranslateMarkers.Close => AutoTranslateCloseColor,
+        _ => null,
+    };
+
     /// <summary>
     /// 엔진 상태를 바로 앞 컨트롤 옆에 그린다. 자리가 모자라면 다음 줄에 줄바꿈해서 그린다.
     /// rightAlign 이면 그 줄의 오른쪽 끝에 붙인다.
