@@ -168,6 +168,36 @@ internal sealed partial class ImeModeKeeper(Func<bool> enabled)
 
     private static bool IsKoreanLayout() => (ushort)(GetKeyboardLayout(0) & 0xFFFF) == LangKorean;
 
+    private const int GcsCompStr = 0x8;
+
+    /// <summary>
+    /// 지금 IME 가 조합 중인 글자 (한글이면 조합 중인 한 음절). 조합 중이 아니면 빈 문자열.
+    /// 게임 스레드에서 부른다 (IME 함수는 창을 만든 스레드에서 불러야 한다)
+    /// </summary>
+    internal static unsafe string CompositionString()
+    {
+        var window = FocusedWindow();
+        if (window == 0)
+            return "";
+        var context = ImmGetContext(window);
+        if (context == 0)
+            return "";
+        try
+        {
+            const int maxBytes = 512;
+            var bytes = ImmGetCompositionStringW(context, GcsCompStr, null, 0);
+            if (bytes <= 0 || bytes > maxBytes)
+                return "";
+            var buffer = stackalloc char[maxBytes / 2];
+            bytes = ImmGetCompositionStringW(context, GcsCompStr, buffer, bytes);
+            return bytes <= 0 ? "" : new string(buffer, 0, bytes / 2);
+        }
+        finally
+        {
+            ImmReleaseContext(window, context);
+        }
+    }
+
     /// <summary>이 스레드에서 키보드 포커스를 가진 창. 없으면 게임 창</summary>
     private static unsafe nint FocusedWindow()
     {
@@ -199,6 +229,9 @@ internal sealed partial class ImeModeKeeper(Func<bool> enabled)
     [LibraryImport("imm32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool ImmReleaseContext(nint hWnd, nint hImc);
+
+    [LibraryImport("imm32.dll")]
+    private static unsafe partial int ImmGetCompositionStringW(nint hImc, int index, void* buffer, int length);
 
     [LibraryImport("imm32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

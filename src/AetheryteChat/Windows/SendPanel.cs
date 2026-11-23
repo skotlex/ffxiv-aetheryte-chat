@@ -34,6 +34,7 @@ internal sealed class SendPanel(Plugin plugin)
     private readonly SentHistory _history = new(plugin.Configuration);
     private int _historyIndex = -1;      // 위·아래 화살표로 불러온 보낸 글의 위치. -1 이면 불러오지 않았다(직접 입력 중)
     private bool _cursorAtEnd;           // 입력칸의 커서가 글 끝에 있는지 — 끝에 있을 때만 자동완성 안내를 보인다
+    private string _typed = "";          // 입력칸에 보이는 글 (조합 중인 한글 포함) — 자동완성 안내를 이것으로 찾는다
     private ImGui.ImGuiInputTextCallbackPtrDelegate? _inputCallback;
 
     // 보낼 일본어 속 정형문 표시와 짝지을 정형문 (표시의 차례대로)
@@ -114,8 +115,8 @@ internal sealed class SendPanel(Plugin plugin)
             enter = ImGui.InputText("##ko", ref _koreanInput, 500, InputFlags, _inputCallback);
         }
         var inputActive = ImGui.IsItemActive();
-        if (inputActive && _cursorAtEnd && _historyIndex < 0 && !CandidatesOpen && _history.Suggest(_koreanInput) is { } suggestion)
-            DrawSuggestion(_koreanInput, suggestion);
+        if (inputActive && _cursorAtEnd && _historyIndex < 0 && !CandidatesOpen && _history.Suggest(_typed) is { } suggestion)
+            DrawSuggestion(_typed, suggestion);
 
         // 입력칸에 있는 동안 단축키를 한 번 더 누르면 빠져나온다. 단축키가 Ctrl+Enter 면 입력칸이 Enter 로도 받으므로
         // 번역·보내기로 넘어가지 않게 한다
@@ -252,8 +253,25 @@ internal sealed class SendPanel(Plugin plugin)
                     CloseCandidates();
                 break;
         }
-        _cursorAtEnd = data.CursorPos == data.BufTextLen && !data.HasSelection();
+        UpdateTyped(data);
         return 0;
+    }
+
+    /// <summary>
+    /// 자동완성 안내에 쓸 '입력한 글' 과 '커서가 글 끝인지' 를 정한다. 한글을 조합하는 동안 Dalamud 는 조합 중인 글자를
+    /// 입력칸 글에 넣고 선택해 두므로, 선택만 보고 판단하면 조합 중에는 안내가 사라진다. IME 에서 조합 중인 글자를 읽어
+    /// 그 글자가 글 끝에서 선택돼 있으면 끝에 있는 것으로 본다. 조합 중인 글자가 입력칸 글에 없으면 뒤에 붙여 찾는다
+    /// </summary>
+    private void UpdateTyped(ImGuiInputTextCallbackDataPtr data)
+    {
+        var text = BufferText(data);
+        var composition = ImeModeKeeper.CompositionString();
+        var end = data.BufTextLen;
+        var plainEnd = data.CursorPos == end && !data.HasSelection();
+        var compositionEnd = composition.Length > 0
+                             && Math.Max(data.CursorPos, Math.Max(data.SelectionStart, data.SelectionEnd)) == end;
+        _cursorAtEnd = plainEnd || compositionEnd;
+        _typed = composition.Length > 0 && !text.EndsWith(composition, StringComparison.Ordinal) ? text + composition : text;
     }
 
     /// <summary>
