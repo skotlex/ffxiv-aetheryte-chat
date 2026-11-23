@@ -36,7 +36,25 @@ internal sealed class SendPanel(Plugin plugin)
     private bool _cursorAtEnd;           // 입력칸의 커서가 글 끝에 있는지 — 끝에 있을 때만 자동완성 안내를 보인다
     private ImGui.ImGuiInputTextCallbackPtrDelegate? _inputCallback;
 
-    // Enter 는 번역·보내기, 위·아래 화살표는 보낸 글 불러오기, Tab 은 자동완성. Always·Edit 는 커서 위치·직접 고친 것을 보려고
+    // 보낼 일본어 속 정형문 표시와 짝지을 정형문 (표시의 차례대로)
+    private IReadOnlyList<AutoTranslateEntry> _japaneseEntries = [];
+    private string? _missingAutoTranslate; // 번역문에서 정형문을 찾지 못했으면 그 안내 — 보내지 못하게 한다
+
+    // 정형문 후보 목록. 비어 있으면 닫혀 있다. 위치는 입력칸 글의 UTF-8 바이트 위치 (ImGui 콜백과 같은 단위)
+    private List<AutoTranslateEntry> _candidates = [];
+    private int _candidateIndex;
+    private int _candidateStart;         // 후보로 바꿀 범위 (찾은 말)
+    private int _candidateEnd;
+    private bool _candidateScroll;       // 고른 후보가 보이게 목록을 굴린다
+    private bool _candidatesHovered;     // 지난 프레임에 마우스가 목록 위에 있었는지 — 누르는 동안 입력칸이 풀려도 닫지 않는다
+    private int _pendingCursor = -1;     // 입력칸이 풀린 채 정형문을 넣었으면 다시 들어갈 때 커서를 둘 위치
+
+    private const int MaxCandidates = 200;
+    private const int VisibleCandidates = 8;
+
+    private bool CandidatesOpen => _candidates.Count > 0;
+
+    // Enter 는 번역·보내기, 위·아래 화살표는 보낸 글 불러오기, Tab 은 정형문·자동완성. Always·Edit 는 커서 위치·직접 고친 것을 보려고
     private const ImGuiInputTextFlags InputFlags = ImGuiInputTextFlags.EnterReturnsTrue
         | ImGuiInputTextFlags.CallbackHistory | ImGuiInputTextFlags.CallbackCompletion
         | ImGuiInputTextFlags.CallbackEdit | ImGuiInputTextFlags.CallbackAlways;
@@ -95,19 +113,21 @@ internal sealed class SendPanel(Plugin plugin)
             ImGui.SetNextItemWidth(-1);
             enter = ImGui.InputText("##ko", ref _koreanInput, 500, InputFlags, _inputCallback);
         }
-        if (ImGui.IsItemActive() && _cursorAtEnd && _historyIndex < 0 && _history.Suggest(_koreanInput) is { } suggestion)
+        var inputActive = ImGui.IsItemActive();
+        if (inputActive && _cursorAtEnd && _historyIndex < 0 && !CandidatesOpen && _history.Suggest(_koreanInput) is { } suggestion)
             DrawSuggestion(_koreanInput, suggestion);
 
         // 입력칸에 있는 동안 단축키를 한 번 더 누르면 빠져나온다. 단축키가 Ctrl+Enter 면 입력칸이 Enter 로도 받으므로
         // 번역·보내기로 넘어가지 않게 한다
         var releaseByHotkey = _inputActive && HotkeyPressed();
-        _inputActive = ImGui.IsItemActive();
+        _inputActive = inputActive;
         if (_inputActive)
             _inputActiveAt = Environment.TickCount64;
         if (releaseByHotkey)
         {
             enter = false;
             _inputActive = false;
+            CloseCandidates();
             ReleaseFocus();
             plugin.WaitHotkeyKeyUp(); // 누르고 있는 동안 게임 쪽에서 다시 들어가지 않게
         }
@@ -117,17 +137,38 @@ internal sealed class SendPanel(Plugin plugin)
             ApplyChannelHotkey(channelHotkey);
         }
 
+        // 정형문 후보가 떠 있으면 Enter 는 번역 대신 고른 정형문을 넣는다 (Enter 를 누르면 입력칸이 풀려 다시 들어간다).
+        // 입력칸을 떠나면(Esc·다른 곳을 누름) 닫는다 — 목록을 누르는 중에는 입력칸이 풀려도 닫지 않는다
+        if (enter && CandidatesOpen)
+        {
+            enter = false;
+            InsertCandidateIntoText(_candidateIndex);
+        }
+        else if (CandidatesOpen && !_inputActive && !_candidatesHovered && !_focusInput)
+        {
+            CloseCandidates();
+        }
+        if (CandidatesOpen)
+            DrawCandidates();
+
         var korean = _koreanInput.Trim();
 
         // 입력칸을 비우면 남아 있던 번역·뜻 확인·안내를 지워 처음 크기로 돌아간다 (진행 중인 번역 결과도 버린다)
         if (korean.Length == 0 && HasLeftovers)
             Reset();
 
+        // 정형문과 기호뿐인 글은 번역할 것이 없다 — 입력이 바뀔 때마다 보낼 일본어를 바로 채워 Enter 한 번에 보낸다.
+        // 번역 도구를 거치지 않으므로 도구가 준비되지 않아도 된다
+        if (!_busy && korean.Length > 0 && korean != _translatedFrom && IsAutoTranslateOnly(korean))
+            Translate(korean);
+
         var hasTranslation = _japanese.Length > 0;
         var stale = hasTranslation && korean != _translatedFrom;
         var sendError = !hasTranslation || stale ? null : SendError(channel, prefix);
 
-        var canTranslate = !_busy && queue.Status == EngineStatus.Ready && korean.Length > 0 && (!hasTranslation || stale);
+        // 번역문에서 정형문을 찾지 못했으면 한국어를 그대로 두고 다시 번역할 수 있게 한다
+        var canTranslate = !_busy && queue.Status == EngineStatus.Ready && korean.Length > 0
+                           && (!hasTranslation || stale || _missingAutoTranslate is not null);
         var canSend = !_busy && hasTranslation && !stale && sendError is null;
 
         using (ImRaii.Disabled(!canTranslate))
@@ -171,26 +212,181 @@ internal sealed class SendPanel(Plugin plugin)
     }
 
     /// <summary>
-    /// 한국어 입력칸의 콜백. 위·아래 화살표로 보낸 글을 불러오고, Tab 으로 자동완성 안내의 글을 채운다.
+    /// 한국어 입력칸의 콜백. 위·아래 화살표로 보낸 글을 불러오고, Tab 으로 정형문 후보를 띄우거나 자동완성 안내의 글을 채운다.
+    /// 정형문 후보가 떠 있는 동안은 위·아래 화살표로 후보를 고르고 Tab 으로 넣는다.
     /// ImGui 는 한 프레임에 한 가지 일(화살표·Tab·고침·그 밖)로만 부르므로 커서 위치는 어느 경우든 끝에서 다시 본다
     /// </summary>
     private int OnInputCallback(ImGuiInputTextCallbackDataPtr data)
     {
+        // 입력칸이 풀린 채(Enter·마우스) 정형문을 넣었으면 다시 들어왔을 때 커서를 넣은 정형문 뒤에 둔다
+        if (_pendingCursor >= 0)
+        {
+            data.CursorPos = Math.Min(_pendingCursor, data.BufTextLen);
+            data.SelectionStart = data.SelectionEnd = data.CursorPos;
+            _pendingCursor = -1;
+        }
+
         switch (data.EventFlag)
         {
             case ImGuiInputTextFlags.CallbackHistory:
-                RecallHistory(data, data.EventKey == ImGuiKey.UpArrow ? -1 : 1);
+                if (CandidatesOpen)
+                    MoveCandidate(data.EventKey == ImGuiKey.UpArrow ? -1 : 1);
+                else
+                    RecallHistory(data, data.EventKey == ImGuiKey.UpArrow ? -1 : 1);
                 break;
             case ImGuiInputTextFlags.CallbackCompletion:
-                if (_historyIndex < 0 && _history.Suggest(BufferText(data)) is { } suggestion)
+                // 정형문 후보가 있으면 정형문이 먼저, 없을 때만 보낸 글 자동완성
+                if (CandidatesOpen)
+                    InsertCandidate(data);
+                else if (!OpenCandidates(data) && _historyIndex < 0 && _history.Suggest(BufferText(data)) is { } suggestion)
                     ReplaceBuffer(data, suggestion);
                 break;
             case ImGuiInputTextFlags.CallbackEdit:
                 _historyIndex = -1; // 불러온 글을 고치면 다시 입력하는 글로 본다 — 다음 위 화살표는 가장 최근 글부터
+                if (CandidatesOpen)
+                    OpenCandidates(data); // 고친 말로 다시 찾는다. 후보가 없어지면 닫힌다
+                break;
+            case ImGuiInputTextFlags.CallbackAlways:
+                // 좌우 화살표·마우스로 커서를 옮기면 찾은 말에서 벗어나므로 닫는다
+                if (CandidatesOpen && data.CursorPos != _candidateEnd)
+                    CloseCandidates();
                 break;
         }
         _cursorAtEnd = data.CursorPos == data.BufTextLen && !data.HasSelection();
         return 0;
+    }
+
+    /// <summary>
+    /// 커서 앞의 말로 정형문 후보를 찾아 목록을 연다. 찾지 못하면 목록을 닫고 false.
+    /// </summary>
+    private bool OpenCandidates(ImGuiInputTextCallbackDataPtr data)
+    {
+        var before = System.Text.Encoding.UTF8.GetString(data.BufTextSpan[..data.CursorPos]);
+        if (plugin.AutoTranslate is not { } dictionary || FindCandidates(dictionary, before) is not { } found)
+        {
+            CloseCandidates();
+            return false;
+        }
+        _candidates = found.Entries;
+        _candidateIndex = 0;
+        _candidateStart = System.Text.Encoding.UTF8.GetByteCount(before.AsSpan(0, found.Start));
+        _candidateEnd = data.CursorPos;
+        _candidateScroll = true;
+        return true;
+    }
+
+    /// <summary>
+    /// 커서 앞의 글에서 찾을 말과 그 후보를 고른다. 바로 앞 정형문 뒤부터, 공백 뒤마다 말이 시작할 수 있다.
+    /// 긴 말부터 그 말로 시작하는 정형문을 찾아('일본어로 대' → '일본어로 대화해도 될까요?') 처음 나온 것을 쓰고,
+    /// 하나도 없으면 마지막 낱말이 들어 있는 정형문을 찾는다. 커서가 정형문 표시 안에 있으면 찾지 않는다
+    /// </summary>
+    private static (int Start, List<AutoTranslateEntry> Entries)? FindCandidates(AutoTranslateDictionary dictionary, string before)
+    {
+        var first = before.LastIndexOf(AutoTranslateMarkers.Close) + 1;
+        if (before.IndexOf(AutoTranslateMarkers.Open, first) >= 0)
+            return null;
+
+        var starts = new List<int>();
+        for (var i = first; i < before.Length; i++)
+        {
+            if (!char.IsWhiteSpace(before[i]) && (i == first || char.IsWhiteSpace(before[i - 1])))
+                starts.Add(i);
+        }
+        if (starts.Count == 0)
+            return null;
+
+        foreach (var start in starts)
+        {
+            var prefixed = dictionary.Search(before[start..], MaxCandidates, prefixOnly: true);
+            if (prefixed.Count > 0)
+                return (start, prefixed);
+        }
+        var last = starts[^1];
+        var containing = dictionary.Search(before[last..], MaxCandidates);
+        return containing.Count > 0 ? (last, containing) : null;
+    }
+
+    private void MoveCandidate(int step)
+    {
+        _candidateIndex = (_candidateIndex + step + _candidates.Count) % _candidates.Count;
+        _candidateScroll = true;
+    }
+
+    /// <summary>입력칸에 있는 동안(Tab) 고른 정형문을 찾은 말 자리에 넣는다</summary>
+    private void InsertCandidate(ImGuiInputTextCallbackDataPtr data)
+    {
+        var entry = _candidates[_candidateIndex];
+        var token = AutoTranslateMarkers.Wrap(entry.Text);
+        var end = Math.Min(_candidateEnd, data.BufTextLen);
+        var start = Math.Min(_candidateStart, end);
+        data.DeleteChars(start, end - start);
+        data.InsertChars(start, token);
+        data.CursorPos = Math.Min(start + System.Text.Encoding.UTF8.GetByteCount(token), data.BufTextLen);
+        data.SelectionStart = data.SelectionEnd = data.CursorPos;
+        plugin.AutoTranslate?.Remember(entry);
+        CloseCandidates();
+    }
+
+    /// <summary>
+    /// 입력칸이 풀린 때(Enter·목록을 마우스로 누름) 고른 정형문을 입력한 글에 바로 넣고, 입력칸으로 돌아가게 한다.
+    /// 커서는 다시 들어갔을 때 콜백이 넣은 정형문 뒤에 둔다
+    /// </summary>
+    private void InsertCandidateIntoText(int index)
+    {
+        var entry = _candidates[index];
+        var token = AutoTranslateMarkers.Wrap(entry.Text);
+        var bytes = System.Text.Encoding.UTF8.GetBytes(_koreanInput);
+        var end = Math.Min(_candidateEnd, bytes.Length);
+        var start = Math.Min(_candidateStart, end);
+        _koreanInput = System.Text.Encoding.UTF8.GetString(bytes, 0, start) + token
+                       + System.Text.Encoding.UTF8.GetString(bytes, end, bytes.Length - end);
+        _pendingCursor = start + System.Text.Encoding.UTF8.GetByteCount(token);
+        plugin.AutoTranslate?.Remember(entry);
+        CloseCandidates();
+        _focusInput = true;
+    }
+
+    private void CloseCandidates()
+    {
+        _candidates = [];
+        _candidatesHovered = false;
+    }
+
+    /// <summary>
+    /// 입력칸 아래에 정형문 후보 목록을 그린다. 목록이 길면 몇 줄만 보이고 굴린다. 오른쪽에 흐리게 묶음 이름을 붙인다
+    /// </summary>
+    private void DrawCandidates()
+    {
+        var style = ImGui.GetStyle();
+        var rows = Math.Min(_candidates.Count, VisibleCandidates);
+        var height = rows * ImGui.GetTextLineHeightWithSpacing() - style.ItemSpacing.Y + style.WindowPadding.Y * 2;
+        int? clicked = null;
+        using (var child = ImRaii.Child("##autotranslate", new System.Numerics.Vector2(-1, height), true))
+        {
+            if (child.Success)
+            {
+                for (var i = 0; i < _candidates.Count; i++)
+                {
+                    var entry = _candidates[i];
+                    var selected = i == _candidateIndex;
+                    if (ImGui.Selectable($"{entry.Text}##candidate{i}", selected))
+                        clicked = i;
+                    if (selected && _candidateScroll)
+                        ImGui.SetScrollHereY();
+                    if (entry.Category.Length > 0)
+                    {
+                        ImGui.SameLine();
+                        ImGui.TextColored(DimColor, entry.Category);
+                    }
+                }
+                _candidateScroll = false;
+            }
+        }
+        _candidatesHovered = ImGui.IsMouseHoveringRect(ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
+        ImGui.TextColored(DimColor, "정형문 — ↑↓: 고르기, Tab·Enter: 넣기");
+
+        if (clicked is { } index)
+            InsertCandidateIntoText(index);
     }
 
     /// <summary>
@@ -303,25 +499,56 @@ internal sealed class SendPanel(Plugin plugin)
     {
         if (channel.NeedsTellTarget && string.IsNullOrWhiteSpace(_tellTarget))
             return "귓속말 받는 사람을 적어 주세요 (이름 성 또는 이름 성@서버).";
-        return ChatSender.Validate(prefix, _japanese);
+        if (_missingAutoTranslate is not null)
+            return _missingAutoTranslate;
+        return ChatSender.Validate(prefix, _japanese, _japaneseEntries);
     }
 
+    /// <summary>정형문과 기호·공백뿐이라 번역 없이 보낼 수 있는 글인지</summary>
+    private bool IsAutoTranslateOnly(string korean) =>
+        AutoTranslateMarkers.Contains(korean)
+        && AutoTranslateDictionary.Prepare(korean, plugin.AutoTranslate, out _)?.Direct is not null;
+
+    /// <summary>
+    /// 한국어를 일본어로 번역한다. 정형문은 번역기에 그 일본어 문구로 넘기고, 결과에서 다시 찾아 정형문으로 되돌린다.
+    /// 정형문과 기호뿐이면 번역하지 않는다
+    /// </summary>
     private void Translate(string korean)
     {
+        var draft = AutoTranslateDictionary.Prepare(korean, plugin.AutoTranslate, out var error);
+        if (draft is null)
+        {
+            SetStatus(error ?? "", true);
+            return;
+        }
+
         var id = ++_requestId;
-        _busy = true;
         _engine = plugin.TranslationQueue.Translator.ShortName;
         _japanese = "";
+        _japaneseEntries = [];
+        _missingAutoTranslate = null;
         _back = "";
         _backState = TranslationState.None;
-        SetStatus("번역 중…", false);
 
-        plugin.TranslationQueue.TranslateOutgoingAsync(korean).ContinueWith(t =>
-            Plugin.Framework.RunOnFrameworkThread(() => OnTranslated(id, korean, t)));
+        if (draft.Direct is { } direct)
+        {
+            // 정형문은 받는 사람의 언어로 보이므로 뜻 확인도 하지 않는다
+            _translatedFrom = korean;
+            _japanese = direct;
+            _japaneseEntries = draft.Entries;
+            _engine = "정형문";
+            SetStatus("", false);
+            return;
+        }
+
+        _busy = true;
+        SetStatus("번역 중…", false);
+        plugin.TranslationQueue.TranslateOutgoingAsync(draft.ForTranslator).ContinueWith(t =>
+            Plugin.Framework.RunOnFrameworkThread(() => OnTranslated(id, korean, draft.Entries, t)));
     }
 
     /// <summary>게임 스레드에서 불린다</summary>
-    private void OnTranslated(int id, string korean, Task<TranslationResult> t)
+    private void OnTranslated(int id, string korean, IReadOnlyList<AutoTranslateEntry> entries, Task<TranslationResult> t)
     {
         // 결과를 버리는 경우(그사이 입력칸을 비움)에도 '번역 중' 은 풀어야 다음 번역을 할 수 있다.
         // 번역 중에는 새 번역을 시작할 수 없으므로 여기서 풀어도 다른 번역의 상태를 건드리지 않는다
@@ -332,10 +559,14 @@ internal sealed class SendPanel(Plugin plugin)
         if (t.IsCompletedSuccessfully)
         {
             _translatedFrom = korean;
-            _japanese = t.Result.Text;
+            (_japanese, _japaneseEntries) = AutoTranslateDictionary.Restore(t.Result.Text, entries, out var missing);
+            _missingAutoTranslate = missing.Count == 0
+                ? null
+                : $"번역문에서 정형문 {string.Join(", ", missing.Select(m => $"「{m.Text}」"))}을(를) 찾지 못해 보낼 수 없습니다. "
+                  + "Enter로 다시 번역하거나 그 정형문을 빼 주세요.";
             _engine = t.Result.Engine ?? _engine; // 예비 도구로 넘어갔으면 그 도구
             SetStatus("", false); // '번역 중…' 을 지운다. 결과는 '보낼 일본어' 줄이 보여 준다
-            CheckMeaning(id, _japanese);
+            CheckMeaning(id, AutoTranslateMarkers.Strip(_japanese));
         }
         else if (!t.IsCanceled)
         {
@@ -525,20 +756,23 @@ internal sealed class SendPanel(Plugin plugin)
     private void Send(string channelKey, string prefix)
     {
         var japanese = _japanese.Trim();
+        var entries = _japaneseEntries;
         var korean = _translatedFrom;
         _busy = true;
         SetStatus("보내는 중…", false);
-        // 받은 채팅에 돌아오는 내 글은 다시 번역하지 않고 한국어 원문을 보여 준다
-        var sent = plugin.TranslationQueue.RememberSent(japanese, korean);
-        Plugin.Framework.RunOnFrameworkThread(() => ChatSender.Send(prefix, japanese))
-            .ContinueWith(t => Plugin.Framework.RunOnFrameworkThread(() => OnSent(t, sent, channelKey)));
+        // 받은 채팅에 돌아오는 내 글은 다시 번역하지 않고 한국어 원문을 보여 준다.
+        // 돌아오는 글의 정형문은 클라이언트 언어 문구로 풀려 오므로 같은 방식으로 푼 본문으로 기억한다
+        var echo = ChatSender.Build("", japanese, entries).TextValue;
+        var sent = plugin.TranslationQueue.RememberSent(echo, korean);
+        Plugin.Framework.RunOnFrameworkThread(() => ChatSender.Send(prefix, japanese, entries))
+            .ContinueWith(t => Plugin.Framework.RunOnFrameworkThread(() => OnSent(t, sent, japanese, channelKey)));
     }
 
     /// <summary>게임 스레드에서 불린다</summary>
-    private void OnSent(Task t, TranslationQueue.SentText sent, string channelKey)
+    private void OnSent(Task t, TranslationQueue.SentText sent, string japanese, string channelKey)
     {
         // 다시 옮긴 한국어가 아직 안 나왔으면 비워 남긴다 (기다리지 않고 보낼 수 있다)
-        plugin.SampleLog.Outgoing(SampleLog.SendChannelName(channelKey), sent.Korean, sent.Japanese,
+        plugin.SampleLog.Outgoing(SampleLog.SendChannelName(channelKey), sent.Korean, japanese,
             _backState == TranslationState.Done ? _back : null, _engine, sent: t.Exception is null);
 
         if (t.Exception?.InnerException is { } e)
@@ -571,6 +805,8 @@ internal sealed class SendPanel(Plugin plugin)
         _requestId++;
         _translatedFrom = "";
         _japanese = "";
+        _japaneseEntries = [];
+        _missingAutoTranslate = null;
         _back = "";
         _backState = TranslationState.None;
         SetStatus("", false);

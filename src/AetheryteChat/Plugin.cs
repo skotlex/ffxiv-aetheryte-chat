@@ -4,6 +4,7 @@ using Dalamud.Interface.Windowing;
 using Dalamud.IoC;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
+using Dalamud.Utility;
 using AetheryteChat.Translation;
 using AetheryteChat.Windows;
 
@@ -20,6 +21,7 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] internal static IPlayerState PlayerState { get; private set; } = null!;
     [PluginService] internal static IKeyState KeyState { get; private set; } = null!;
     [PluginService] internal static IGameGui GameGui { get; private set; } = null!;
+    [PluginService] internal static IDataManager DataManager { get; private set; } = null!;
 
     private const string CommandName = "/achat";
 
@@ -54,8 +56,27 @@ public sealed class Plugin : IDalamudPlugin
     /// <summary>보내기 위치가 '별도 창' 일 때의 보내기 창</summary>
     internal SendWindow SendWindow { get; }
 
+    /// <summary>자동 번역 정형문 목록. 플러그인을 켤 때 백그라운드에서 읽어, 다 읽기 전에는 null</summary>
+    internal AutoTranslateDictionary? AutoTranslate => Volatile.Read(ref _autoTranslate);
+
+    private AutoTranslateDictionary? _autoTranslate;
+
     public Plugin()
     {
+        // 게임 클라이언트 언어로 찾는다 — 한글패치를 쓰면 그 자리에 한국어가 들어 있다
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                Volatile.Write(ref _autoTranslate,
+                    AutoTranslateDictionary.Load(DataManager.Excel, DataManager.Language.ToLumina()));
+            }
+            catch (Exception e)
+            {
+                Log.Warning(e, "정형문 목록을 읽지 못했습니다");
+            }
+        });
+
         Configuration = PluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
         var migrated = Configuration.Migrate();
         if (Configuration.EnsureChatTabs() || migrated)
