@@ -69,11 +69,101 @@ internal sealed class EngineTab(Plugin plugin) : IDisposable
     // 아래에 준비·설정을 보여 줄 도구. 우선순위에 든 도구 가운데 고른다 (없거나 빠졌으면 1순위)
     private TranslationEngine? _editing;
 
+    // 이 탭의 이름표들 — 묶음(번역 도구·도구 설정·용어집)이 달라도 이름표 열 폭을 같게 맞춘다
+    private static readonly string[] Labels =
+    [
+        "1순위", "예비 도구", "설정할 도구", "준비", "실행 파일", "주소", "모델", "생각 정도", "경량 번역", "GPU 상태",
+        "미리 올려 두기", "모델 유지 시간", "제한 시간", "기본 용어", "내 용어",
+    ];
+
+    /// <summary>
+    /// 번역 도구 탭: 우선순위(번역 도구 묶음) → 고른 도구의 준비·설정 → 용어집. 설정 탭처럼 묶음마다 [이름표 (?)] [컨트롤] 표로 그린다
+    /// </summary>
     public void Draw()
     {
         var config = Config;
 
-        ImGui.TextUnformatted("번역 도구 (1순위)");
+        SettingsForm.Section("번역 도구", first: true);
+        using (var form = SettingsForm.Begin("##engineForm", Labels))
+        {
+            if (form.Success)
+            {
+                SettingsForm.Row("1순위",
+                    "받은 일본어 채팅을 한국어로, 쓴 한국어를 일본어로 옮길 도구입니다. 가지고 있는 구독이나 PC 사양에 맞는 것을 고르세요. " +
+                    "바꾸면 최근 대화 몇 줄을 새 도구로 다시 번역해 비교할 수 있습니다.");
+                DrawPrimary(config);
+
+                if (config.Engine is not null)
+                {
+                    SettingsForm.Row("예비 도구",
+                        "1순위 도구가 준비되지 않았거나 번역에 실패하면(로그인 풀림·시간 초과·연결 실패 등) 이 순서대로 다음 도구로 번역합니다. " +
+                        $"실패한 도구는 {FallbackTranslator.FailureCooldown.TotalSeconds:0}초 동안 건너뛰고, 로그인이 풀린 도구는 다시 로그인할 때까지 건너뜁니다. " +
+                        "쓰는 도구마다 아래에서 준비·설정해 주세요.");
+                    DrawFallbacks(config);
+                }
+            }
+        }
+
+        if (config.Engine is null)
+        {
+            ImGuiHelpers.ScaledDummy(4);
+            DrawChooseGuide();
+            return;
+        }
+
+        var chain = config.EngineChain();
+        var editing = _editing is { } e && chain.Contains(e) ? e : chain[0];
+        _editing = editing;
+
+        SettingsForm.Section($"{EngineName(editing)} 준비·설정");
+        using (var form = SettingsForm.Begin("##engineSettingsForm", Labels))
+        {
+            if (form.Success)
+            {
+                if (chain.Count > 1)
+                {
+                    SettingsForm.Row("설정할 도구", "우선순위에 든 도구마다 따로 준비·설정합니다. 고른 도구의 설정이 이 묶음에 보입니다.");
+                    for (var i = 0; i < chain.Count; i++)
+                    {
+                        var label = $"{i + 1}. {EngineName(chain[i])}";
+                        if (i > 0)
+                            Layout.SameLineIfFits(Layout.CheckboxWidth(label));
+                        if (ImGui.RadioButton(label, editing == chain[i]))
+                            _editing = editing = chain[i];
+                    }
+                }
+
+                switch (editing)
+                {
+                    case TranslationEngine.Claude:
+                        DrawClaude(config.Claude);
+                        break;
+                    case TranslationEngine.Codex:
+                        DrawCodex(config.Codex);
+                        break;
+                    case TranslationEngine.Ollama:
+                        DrawOllama(config.Ollama);
+                        break;
+                    case TranslationEngine.Papago:
+                        DrawPapago();
+                        break;
+                }
+            }
+        }
+
+        // 용어집은 모든 LLM 도구가 같이 쓴다
+        if (chain.Any(c => c != TranslationEngine.Papago))
+        {
+            SettingsForm.Section("용어집");
+            using var form = SettingsForm.Begin("##glossaryForm", Labels);
+            if (form.Success)
+                DrawGlossary(config);
+        }
+    }
+
+    /// <summary>[1순위 목록] 상태 [다시 확인]</summary>
+    private void DrawPrimary(Configuration config)
+    {
         var current = Engines.FirstOrDefault(e => e.Engine == config.Engine);
         ImGui.SetNextItemWidth(Layout.ComboWidth(Engines.Select(e => e.Name).Append(NotChosen)));
         using (var combo = ImRaii.Combo("##engine", current.Name ?? NotChosen))
@@ -93,56 +183,6 @@ internal sealed class EngineTab(Plugin plugin) : IDisposable
             Layout.SameLineIfFits(Layout.ButtonWidth("다시 확인"));
             if (ImGui.Button("다시 확인"))
                 Recheck();
-        }
-
-        ImGuiHelpers.ScaledDummy(8);
-        if (config.Engine is null)
-        {
-            DrawChooseGuide();
-            return;
-        }
-
-        DrawFallbacks(config);
-
-        var chain = config.EngineChain();
-        var editing = _editing is { } e && chain.Contains(e) ? e : chain[0];
-        _editing = editing;
-        ImGuiHelpers.ScaledDummy(8);
-        if (chain.Count > 1)
-        {
-            ImGui.TextUnformatted("준비·설정할 도구");
-            for (var i = 0; i < chain.Count; i++)
-            {
-                var label = $"{i + 1}. {EngineName(chain[i])}";
-                if (i > 0)
-                    Layout.SameLineIfFits(Layout.CheckboxWidth(label));
-                if (ImGui.RadioButton(label, editing == chain[i]))
-                    _editing = editing = chain[i];
-            }
-            ImGuiHelpers.ScaledDummy(4);
-        }
-
-        switch (editing)
-        {
-            case TranslationEngine.Claude:
-                DrawClaude(config.Claude);
-                break;
-            case TranslationEngine.Codex:
-                DrawCodex(config.Codex);
-                break;
-            case TranslationEngine.Ollama:
-                DrawOllama(config.Ollama);
-                break;
-            case TranslationEngine.Papago:
-                DrawPapago();
-                break;
-        }
-
-        // 용어집은 모든 LLM 도구가 같이 쓴다
-        if (chain.Any(c => c != TranslationEngine.Papago))
-        {
-            ImGuiHelpers.ScaledDummy(8);
-            DrawGlossary(config);
         }
     }
 
@@ -172,11 +212,6 @@ internal sealed class EngineTab(Plugin plugin) : IDisposable
     /// </summary>
     private void DrawFallbacks(Configuration config)
     {
-        Heading("예비 도구");
-        HelpText("1순위 도구가 준비되지 않았거나 번역에 실패하면(로그인 풀림·시간 초과·연결 실패 등) 아래 순서대로 다음 도구로 번역합니다. " +
-                 $"실패한 도구는 {FallbackTranslator.FailureCooldown.TotalSeconds:0}초 동안 건너뛰고, 로그인이 풀린 도구는 다시 로그인할 때까지 건너뜁니다. " +
-                 "쓰는 도구마다 아래에서 준비·설정해 주세요.");
-
         var chain = config.EngineChain();
         var fallbacks = chain.Skip(1).ToList();
         List<TranslationEngine>? changed = null;
@@ -285,63 +320,68 @@ internal sealed class EngineTab(Plugin plugin) : IDisposable
 
     private void DrawClaude(ClaudeSettings s)
     {
-        Heading("준비");
-        HelpText("Claude Pro·Max처럼 Claude Code를 쓸 수 있는 Claude 구독이 필요합니다. " +
-                 "Claude Code를 설치한 뒤 위의 '로그인'을 누르면 새 창과 브라우저가 열려 구독 계정으로 로그인합니다 " +
-                 "(터미널의 claude auth login 과 같습니다). 창이 닫히면 자동으로 다시 확인합니다.");
+        SettingsForm.Row("준비",
+            "Claude Pro·Max처럼 Claude Code를 쓸 수 있는 Claude 구독이 필요합니다. " +
+            "Claude Code를 설치한 뒤 위의 '로그인'을 누르면 새 창과 브라우저가 열려 구독 계정으로 로그인합니다 " +
+            "(터미널의 claude auth login 과 같습니다). 창이 닫히면 자동으로 다시 확인합니다. " +
+            "사용량이 걱정되면 설정 탭의 '번역할 채널'을 줄여 주세요.");
         LinkButton("Claude Code 설치 안내 열기", ClaudeSetupUrl);
-        HelpText("받은 채팅과 보낼 글(보낸 사람 이름은 빼고)이 Anthropic으로 전송되고, Claude 구독 사용량을 씁니다. " +
-                 "사용량이 걱정되면 설정 탭의 '번역할 채널'을 줄여 주세요.");
+        HelpText("받은 채팅과 보낼 글(보낸 사람 이름은 빼고)이 Anthropic으로 전송되고, Claude 구독 사용량을 씁니다.");
 
-        ImGuiHelpers.ScaledDummy(6);
         DrawExecutable("claude", "claude.exe", s.ExecutablePath, v => s.ExecutablePath = v, ref _claudeFound, ClaudeCliLocator.Find);
-        DrawTextSetting("모델", "claudeModel", "haiku", s.Model, v => s.Model = v ?? "", ["haiku", "sonnet", "opus"]);
-        HelpText("haiku를 권장합니다 — 빠르고 사용량이 적습니다. sonnet·opus는 더 정확할 수 있지만 느리고 사용량을 더 씁니다.");
-        DrawChoice("생각 정도 (effort)", "claudeEffort", s.Effort, v => s.Effort = v,
+        DrawTextSetting("모델", "haiku를 권장합니다 — 빠르고 사용량이 적습니다. sonnet·opus는 더 정확할 수 있지만 느리고 사용량을 더 씁니다.",
+            "claudeModel", "haiku", s.Model, v => s.Model = v ?? "", ["haiku", "sonnet", "opus"]);
+        DrawChoice("생각 정도", "Claude 의 effort 설정입니다. 번역에는 기본값이면 충분합니다.", "claudeEffort", s.Effort, v => s.Effort = v,
             [(null, "기본"), ("low", "low"), ("medium", "medium"), ("high", "high")]);
         DrawTimeout("claudeTimeout", s.TimeoutSeconds, v => s.TimeoutSeconds = v, TranslationEngine.Claude);
     }
 
     private void DrawCodex(CodexSettings s)
     {
-        Heading("준비");
-        HelpText("Codex를 쓸 수 있는 ChatGPT 구독(Plus·Pro 등)이 필요합니다. " +
-                 "Codex CLI를 설치한 뒤 위의 '로그인'을 누르면 새 창과 브라우저가 열려 ChatGPT 계정으로 로그인합니다 " +
-                 "(터미널의 codex login 과 같습니다). 창이 닫히면 자동으로 다시 확인합니다.");
+        SettingsForm.Row("준비",
+            "Codex를 쓸 수 있는 ChatGPT 구독(Plus·Pro 등)이 필요합니다. " +
+            "Codex CLI를 설치한 뒤 위의 '로그인'을 누르면 새 창과 브라우저가 열려 ChatGPT 계정으로 로그인합니다 " +
+            "(터미널의 codex login 과 같습니다). 창이 닫히면 자동으로 다시 확인합니다. " +
+            "같은 문구는 최근 256개까지 메모리에 보관해 재요청 없이 번역합니다.");
         LinkButton("Codex CLI 설치 안내 열기", CodexSetupUrl);
-        HelpText("받은 채팅과 보낼 글(보낸 사람 이름은 빼고)이 OpenAI로 전송되고, ChatGPT 구독 사용량을 씁니다. " +
-                 "경량 모드는 코딩용 지침과 도구를 줄여 입력 토큰을 절약합니다. 같은 문구는 최근 256개까지 메모리에 보관해 재요청 없이 번역합니다.");
+        HelpText("받은 채팅과 보낼 글(보낸 사람 이름은 빼고)이 OpenAI로 전송되고, ChatGPT 구독 사용량을 씁니다.");
 
-        ImGuiHelpers.ScaledDummy(6);
         DrawExecutable("codex", "codex.exe", s.ExecutablePath, v => s.ExecutablePath = v, ref _codexFound, CodexCliLocator.Find);
+
+        SettingsForm.Row("경량 번역",
+            "코딩용 지침과 도구를 줄여 입력 토큰을 절약합니다. " +
+            $"Codex CLI {CodexCliTranslator.LightweightMinVersion.ToString(3)} 이상에서 쓰고, 이전 CLI면 자동으로 기존 방식으로 번역합니다. " +
+            "개인 Codex 설정(config.toml)을 읽지 않으며 로그인은 그대로 사용합니다. " +
+            "사용할 모델은 아래에 지정하세요. 개인 설정이 필요하면 경량 번역을 끄세요.");
         var lightweight = s.Lightweight;
-        if (ImGui.Checkbox("경량 번역 (권장)", ref lightweight))
+        if (ImGui.Checkbox("켜기 (권장)##codexLightweight", ref lightweight))
         {
             s.Lightweight = lightweight;
             Apply();
         }
-        HelpText($"Codex CLI {CodexCliTranslator.LightweightMinVersion.ToString(3)} 이상에서 쓰고, 이전 CLI면 자동으로 기존 방식으로 번역합니다. " +
-                 "개인 Codex 설정(config.toml)을 읽지 않으며 로그인은 그대로 사용합니다. " +
-                 "사용할 모델은 아래에 지정하세요. 개인 설정이 필요하면 경량 번역을 끄세요.");
         if (s.Lightweight && Queue.Member(TranslationEngine.Codex)?.Translator is CodexCliTranslator { LightweightOffReason: { } reason })
             WrappedText.Draw(reason, ErrorColor);
-        DrawTextSetting("모델", "codexModel", "비우면 Codex 기본 모델", s.Model, v => s.Model = v, []);
-        DrawChoice("생각 정도 (reasoning effort)", "codexEffort", s.ReasoningEffort, v => s.ReasoningEffort = v ?? "low",
+
+        DrawTextSetting("모델", "비우면 Codex 기본 모델을 씁니다.", "codexModel", "비우면 Codex 기본 모델", s.Model, v => s.Model = v, []);
+        DrawChoice("생각 정도", "Codex 의 reasoning effort 설정입니다. 번역에는 low 면 충분하고 가장 빠릅니다.",
+            "codexEffort", s.ReasoningEffort, v => s.ReasoningEffort = v ?? "low",
             [("low", "low (권장)"), ("medium", "medium"), ("high", "high")]);
         DrawTimeout("codexTimeout", s.TimeoutSeconds, v => s.TimeoutSeconds = v, TranslationEngine.Codex);
     }
 
     private void DrawOllama(OllamaSettings s)
     {
+        SettingsForm.Row("준비",
+            "무료이고, 이 PC(또는 아래 주소의 PC)에서 번역하므로 채팅이 인터넷으로 나가지 않습니다. 번역하는 동안 게임과 GPU를 나눠 씁니다.");
         DrawOllamaSetup(s);
 
-        ImGuiHelpers.ScaledDummy(6);
         // 연결하지 못했던 목록은 상태 줄을 눌러 다시 확인해 준비되면 다시 가져온다
         if (_ollamaModels is { IsFaulted: true } && Queue.Member(TranslationEngine.Ollama)?.Status == FallbackMemberStatus.Ready)
             _ollamaModels = null;
         _ollamaModels ??= OllamaTranslator.ListModelsAsync(s.Endpoint);
 
-        if (DrawTextSetting("주소", "ollamaEndpoint", new OllamaOptions().Endpoint, s.Endpoint, v => s.Endpoint = v ?? ""))
+        if (DrawTextSetting("주소", "Ollama 서버 주소입니다. 다른 PC의 Ollama를 쓰려면 그 PC의 주소를 넣습니다.",
+                "ollamaEndpoint", new OllamaOptions().Endpoint, s.Endpoint, v => s.Endpoint = v ?? ""))
             _ollamaModels = null; // 다른 Ollama 의 모델 목록을 다시 가져온다
 
         var installed = _ollamaModels is { IsCompletedSuccessfully: true } t ? t.Result : [];
@@ -350,7 +390,14 @@ internal sealed class EngineTab(Plugin plugin) : IDisposable
         // 이 PC 의 Ollama 일 때만 이 PC 의 그래픽카드로 권한다 (다른 PC 의 Ollama 면 그 PC 의 카드가 중요하다)
         var local = OllamaModels.IsLocal(s.Endpoint);
         var recommended = local ? ThisPc.Model : null;
-        if (DrawTextSetting("모델", "ollamaModel", recommended ?? OllamaModels.LargeModel, s.Model, v => s.Model = v ?? "", choices,
+        var modelHelp =
+            $"{OllamaModels.LargeModel}(받을 때 약 8.2GB)는 한↔일 게임 용어까지 맞게 옮깁니다. 그래픽카드 메모리가 12GB 이상일 때 권합니다 " +
+            "(게임도 그래픽카드 메모리를 쓰므로). " +
+            $"{OllamaModels.MidModel}(약 5.1GB)는 그 사이로, 게임 용어는 12b와 비슷하게 맞고 메모리는 약 5.7GB를 씁니다. " +
+            "8GB 이상일 때 권합니다. 비상업 라이선스(CC-BY-NC 4.0)라 개인 용도로만 쓸 수 있습니다. " +
+            $"{OllamaModels.SmallModel}(약 3.4GB)는 GPU 없이 CPU만으로도 한 줄에 약 3초, 처음 올릴 때 약 17초였습니다 " +
+            "(내장 그래픽 노트북 실측). gemma3:1b 처럼 더 작은 모델은 번역을 제대로 하지 못했습니다.";
+        if (DrawTextSetting("모델", modelHelp, "ollamaModel", recommended ?? OllamaModels.LargeModel, s.Model, v => s.Model = v ?? "", choices,
                 m => OllamaTranslator.SameModel(m, recommended ?? "") ? $"{m}  (이 PC 권장)" : m))
             ResetLoaded();
         var isInstalled = DrawOllamaModelState(s, installed, recommended);
@@ -361,32 +408,28 @@ internal sealed class EngineTab(Plugin plugin) : IDisposable
                 : $"이 PC에서 Ollama가 쓸 수 있는 그래픽카드(NVIDIA·AMD 외장)를 찾지 못해 CPU로 돌립니다 → {ThisPc.Model}를 권합니다." +
                   (GpuInfo.Adapters.Count > 0 ? $" (찾은 그래픽: {string.Join(", ", GpuInfo.Adapters)})" : ""));
         }
-        HelpText($"{OllamaModels.LargeModel}(받을 때 약 8.2GB)는 한↔일 게임 용어까지 맞게 옮깁니다. 그래픽카드 메모리가 12GB 이상일 때 권합니다 " +
-                 "(게임도 그래픽카드 메모리를 쓰므로). " +
-                 $"{OllamaModels.MidModel}(약 5.1GB)는 그 사이로, 게임 용어는 12b와 비슷하게 맞고 메모리는 약 5.7GB를 씁니다. " +
-                 "8GB 이상일 때 권합니다. 비상업 라이선스(CC-BY-NC 4.0)라 개인 용도로만 쓸 수 있습니다. " +
-                 $"{OllamaModels.SmallModel}(약 3.4GB)는 GPU 없이 CPU만으로도 한 줄에 약 3초, 처음 올릴 때 약 17초였습니다 " +
-                 "(내장 그래픽 노트북 실측). gemma3:1b 처럼 더 작은 모델은 번역을 제대로 하지 못했습니다.");
 
         if (isInstalled)
         {
-            ImGuiHelpers.ScaledDummy(4);
+            SettingsForm.Row("GPU 상태",
+                "모델이 GPU 메모리에 다 올라가 있는지, 언제 내리는지 보여 줍니다. 일부가 CPU에서 돌면 번역이 몇 배 느려집니다.");
             DrawOllamaGpuState(s);
         }
 
-        ImGuiHelpers.ScaledDummy(4);
+        SettingsForm.Row("미리 올려 두기",
+            "켜 두면 플러그인을 켤 때·도구를 바꿀 때 모델을 GPU에 올려 첫 번역이 빠릅니다. " +
+            "끄면 첫 번역 때 올리므로 그 전까지 GPU 메모리를 쓰지 않습니다(대신 첫 번역이 몇 초 늦어집니다).");
         var preload = s.PreloadOnCheck;
-        if (ImGui.Checkbox("미리 GPU에 올려 두기", ref preload))
+        if (ImGui.Checkbox("##ollamaPreload", ref preload))
         {
             s.PreloadOnCheck = preload;
             Apply();
         }
-        HelpText("켜 두면 플러그인을 켤 때·도구를 바꿀 때 모델을 GPU에 올려 첫 번역이 빠릅니다. " +
-                 "끄면 첫 번역 때 올리므로 그 전까지 GPU 메모리를 쓰지 않습니다(대신 첫 번역이 몇 초 늦어집니다).");
 
-        DrawTextSetting("모델 유지 시간 (keep_alive)", "ollamaKeepAlive", new OllamaOptions().KeepAlive, s.KeepAlive,
-            v => s.KeepAlive = v ?? "", ["5m", "30m", "1h", "-1"]);
-        HelpText("번역 사이에 모델을 GPU 메모리에 올려 두는 시간입니다. 짧으면 GPU 메모리를 빨리 비우지만 다음 번역이 몇 초 늦어집니다. -1은 계속 올려 둡니다.");
+        DrawTextSetting("모델 유지 시간",
+            "번역 사이에 모델을 GPU 메모리에 올려 두는 시간(keep_alive)입니다. 짧으면 GPU 메모리를 빨리 비우지만 다음 번역이 몇 초 늦어집니다. " +
+            "-1은 계속 올려 둡니다.",
+            "ollamaKeepAlive", new OllamaOptions().KeepAlive, s.KeepAlive, v => s.KeepAlive = v ?? "", ["5m", "30m", "1h", "-1"]);
         DrawTimeout("ollamaTimeout", s.TimeoutSeconds, v => s.TimeoutSeconds = v);
     }
 
@@ -396,8 +439,6 @@ internal sealed class EngineTab(Plugin plugin) : IDisposable
     /// </summary>
     private bool DrawOllamaModelState(OllamaSettings s, IReadOnlyList<string> installed, string? recommended)
     {
-        using var indent = ImRaii.PushIndent();
-
         if (_pull is { IsCompleted: false })
         {
             DrawPullProgress(s);
@@ -504,8 +545,6 @@ internal sealed class EngineTab(Plugin plugin) : IDisposable
     /// </summary>
     private void DrawOllamaGpuState(OllamaSettings s)
     {
-        Heading("GPU 상태");
-
         if (_loaded is { IsCompleted: true } done)
         {
             if (done.IsCompletedSuccessfully)
@@ -519,7 +558,6 @@ internal sealed class EngineTab(Plugin plugin) : IDisposable
             _loadedAt = DateTime.UtcNow;
         }
 
-        using var indent = ImRaii.PushIndent();
         var (known, loaded) = _lastLoaded;
         if (!known)
         {
@@ -586,17 +624,15 @@ internal sealed class EngineTab(Plugin plugin) : IDisposable
     /// </summary>
     private void DrawOllamaSetup(OllamaSettings s)
     {
-        Heading("준비");
-        HelpText("무료이고, 이 PC(또는 아래 주소의 PC)에서 번역하므로 채팅이 인터넷으로 나가지 않습니다. 번역하는 동안 게임과 GPU를 나눠 씁니다.");
-
         if (!OllamaModels.IsLocal(s.Endpoint))
         {
+            ImGui.AlignTextToFramePadding();
             HelpText("다른 PC의 Ollama를 씁니다 — 그 PC에서 Ollama를 켜 두세요.");
             return;
         }
 
         var host = plugin.OllamaHost;
-        using var indent = ImRaii.PushIndent();
+        ImGui.AlignTextToFramePadding();
 
         if (host.IsInstalling)
         {
@@ -825,9 +861,10 @@ internal sealed class EngineTab(Plugin plugin) : IDisposable
 
     private static void DrawPapago()
     {
-        Heading("준비");
+        SettingsForm.Row("준비");
+        ImGui.AlignTextToFramePadding();
         HelpText("준비할 것이 없습니다. 바로 쓸 수 있습니다.");
-        ImGuiHelpers.ScaledDummy(4);
+        ImGuiHelpers.ScaledDummy(2);
         WrappedText.Draw("알아 두실 점", ErrorColor);
         HelpText("· 받은 채팅과 보낼 글(보낸 사람 이름은 빼고)이 Naver로 전송됩니다.");
         HelpText("· 공식 API가 아니라 papago.naver.com 웹 화면이 쓰는 주소를 부릅니다. Naver가 바꾸거나 막으면 동작하지 않고, " +
@@ -836,23 +873,22 @@ internal sealed class EngineTab(Plugin plugin) : IDisposable
                  "드러나지 않는 오역이 생길 수 있어, 보내기에는 LLM 도구(Claude·Codex·Ollama)를 권합니다.");
     }
 
+    /// <summary>용어집 표의 두 줄: 기본 용어(켜기·보기), 내 용어(고치기)</summary>
     private void DrawGlossary(Configuration config)
     {
-        Heading("용어집");
-        HelpText("게임 용어를 한국 서버 유저들이 쓰는 말로 옮기게 하는 표입니다. 번역할 때 그 줄에 나온 용어만 함께 보내므로, " +
-                 "용어가 많아도 번역마다 쓰는 토큰은 거의 늘지 않습니다.");
         var size = new Vector2(Layout.FitWidth(InputWidth), ImGui.GetTextLineHeight() * 8 + ImGui.GetStyle().FramePadding.Y * 2);
 
+        SettingsForm.Row("기본 용어",
+            "게임 용어를 한국 서버 유저들이 쓰는 말로 옮기게 하는 표입니다. 번역할 때 그 줄에 나온 용어만 함께 보내므로, " +
+            "용어가 많아도 번역마다 쓰는 토큰은 거의 늘지 않습니다. 기본 용어는 플러그인과 함께 배포되며, 업데이트하면 함께 늘어납니다.");
         var useDefault = config.UseDefaultGlossary;
-        if (ImGui.Checkbox($"기본 용어 쓰기 ({Glossary.Default.Count}개)", ref useDefault))
+        if (ImGui.Checkbox($"쓰기 ({Glossary.Default.Count}개)##useDefaultGlossary", ref useDefault))
         {
             config.UseDefaultGlossary = useDefault;
             Apply();
         }
-        using (ImRaii.PushIndent())
+        using (var node = ImRaii.TreeNode("기본 용어 보기"))
         {
-            HelpText("플러그인과 함께 배포되며, 업데이트하면 함께 늘어납니다.");
-            using var node = ImRaii.TreeNode("기본 용어 보기");
             if (node.Success)
             {
                 // 고칠 수 없게 하되 글을 골라 복사할 수 있게 입력칸으로 보여 준다. 길이 한도는 UTF-8 바이트 수다
@@ -862,11 +898,10 @@ internal sealed class EngineTab(Plugin plugin) : IDisposable
             }
         }
 
-        ImGuiHelpers.ScaledDummy(4);
-        ImGui.TextUnformatted("내 용어");
-        HelpText("한 줄에 '일본어 → 한국어' 하나. 기본 용어와 일본어가 같으면 내 용어가 우선합니다. " +
-                 "보낼 때(한→일)는 한국어 쪽으로 찾아 거꾸로 씁니다. " +
-                 "한국어 쪽에 '|' 로 다른 표현을 더하면 보낼 때 그 말도 찾습니다 (예: 初見 → 초행 | 처음인데).");
+        SettingsForm.Row("내 용어",
+            "한 줄에 '일본어 → 한국어' 하나. 기본 용어와 일본어가 같으면 내 용어가 우선합니다. " +
+            "보낼 때(한→일)는 한국어 쪽으로 찾아 거꾸로 씁니다. " +
+            "한국어 쪽에 '|' 로 다른 표현을 더하면 보낼 때 그 말도 찾습니다 (예: 初見 → 초행 | 처음인데).");
         var text = config.PersonalGlossary;
         if (ImGui.InputTextMultiline("##personalGlossary", ref text, 8000, size))
             config.PersonalGlossary = text;
@@ -895,9 +930,10 @@ internal sealed class EngineTab(Plugin plugin) : IDisposable
     private void DrawExecutable(
         string id, string exeName, string? configured, Action<string?> set, ref Found found, Func<string?> find)
     {
-        DrawTextSetting("실행 파일", $"{id}Path", "비우면 자동으로 찾습니다", configured, set);
+        DrawTextSetting("실행 파일",
+            $"비우면 {exeName}를 자동으로 찾습니다. 게임이 PATH를 다르게 보거나 특이한 곳에 설치했다면 경로를 직접 넣어 주세요.",
+            $"{id}Path", "비우면 자동으로 찾습니다", configured, set);
 
-        using var indent = ImRaii.PushIndent();
         if (string.IsNullOrWhiteSpace(configured))
         {
             if (!found.Searched)
@@ -918,14 +954,14 @@ internal sealed class EngineTab(Plugin plugin) : IDisposable
     }
 
     /// <summary>
-    /// 이름 줄 + 글 입력칸. presets 가 있으면 옆에 ▼ 를 두어 고를 수 있게 한다.
+    /// 표의 한 줄: [이름표 (?)] [글 입력칸]. presets 가 있으면 옆에 ▼ 를 두어 고를 수 있게 한다.
     /// 입력은 칸을 벗어날 때(또는 목록에서 고를 때) 저장하고 엔진을 다시 만든다 — 글자마다 다시 만들지 않게. 바꿨으면 true
     /// </summary>
     private bool DrawTextSetting(
-        string label, string id, string hint, string? value, Action<string?> set, IReadOnlyList<string>? presets = null,
-        Func<string, string>? describe = null)
+        string label, string help, string id, string hint, string? value, Action<string?> set,
+        IReadOnlyList<string>? presets = null, Func<string, string>? describe = null)
     {
-        ImGui.TextUnformatted(label);
+        SettingsForm.Row(label, help);
         var changed = false;
         var buffer = value ?? "";
         var arrow = presets is { Count: > 0 } ? ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X : 0;
@@ -958,9 +994,11 @@ internal sealed class EngineTab(Plugin plugin) : IDisposable
         return changed;
     }
 
-    private void DrawChoice(string label, string id, string? value, Action<string?> set, (string? Value, string Label)[] choices)
+    /// <summary>표의 한 줄: [이름표 (?)] [목록 상자]</summary>
+    private void DrawChoice(
+        string label, string help, string id, string? value, Action<string?> set, (string? Value, string Label)[] choices)
     {
-        ImGui.TextUnformatted(label);
+        SettingsForm.Row(label, help);
         var current = choices.FirstOrDefault(c => c.Value == value);
         ImGui.SetNextItemWidth(Layout.ComboWidth(choices.Select(c => c.Label)));
         using var combo = ImRaii.Combo($"##{id}", current.Label ?? value ?? "");
@@ -979,23 +1017,19 @@ internal sealed class EngineTab(Plugin plugin) : IDisposable
     /// <param name="engine">뒤에 예비 도구가 있으면 줄어드는 제한 시간을 알릴 도구 (Claude·Codex)</param>
     private void DrawTimeout(string id, int seconds, Action<int> set, TranslationEngine? engine = null)
     {
-        ImGui.TextUnformatted("제한 시간");
+        SettingsForm.Row("제한 시간", "이 시간 안에 답이 없으면 그 줄은 실패로 둡니다 (예비 도구가 있으면 다음 도구로 넘어갑니다).");
         var value = Math.Clamp(seconds, EngineSettings.MinTimeoutSeconds, EngineSettings.MaxTimeoutSeconds);
         ImGui.SetNextItemWidth(Layout.FitWidth(TimeoutSliderWidth));
         if (ImGui.SliderInt($"##{id}", ref value, EngineSettings.MinTimeoutSeconds, EngineSettings.MaxTimeoutSeconds, "%d초"))
             set(value);
         if (ImGui.IsItemDeactivatedAfterEdit())
             Apply();
-        Layout.SameLineIfFits(Layout.TextWidth("이 시간 안에 답이 없으면 그 줄은 실패로 둡니다"));
-        ImGui.TextColored(DimColor, "이 시간 안에 답이 없으면 그 줄은 실패로 둡니다");
 
         var chain = Config.EngineChain();
         var limit = (int)Plugin.BeforeFallbackTimeout.TotalSeconds;
         if (engine is { } e && chain.IndexOf(e) is var at and >= 0 && Plugin.CapsTimeout(e, at < chain.Count - 1) && value > limit)
             HelpText($"뒤에 예비 도구가 있어 {limit}초가 지나면 기다리지 않고 다음 도구로 넘어갑니다.");
     }
-
-    private static void Heading(string text) => ImGui.TextUnformatted(text);
 
     private static void LinkButton(string label, string url)
     {

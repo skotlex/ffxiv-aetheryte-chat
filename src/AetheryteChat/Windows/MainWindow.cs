@@ -400,8 +400,6 @@ internal sealed class MainWindow : StyledWindow, IDisposable
         KeepImeLabel, ShowOriginalLabel, SenderNameLabel, UnreadDotLabel, TranslateChannelsLabel,
     ];
 
-    private const string HelpMark = "(?)";
-
     /// <summary>
     /// 설정 탭: 묶음(창·한국어 입력·받은 채팅·채팅 탭)마다 제목 줄 아래에 [이름표 (?)] [컨트롤] 표를 둔다.
     /// 설명은 (?) 에 마우스를 올리면 보인다 — 설명을 모두 펼쳐 두면 컨트롤이 묻혀 찾기 어렵다
@@ -410,27 +408,27 @@ internal sealed class MainWindow : StyledWindow, IDisposable
     {
         var config = Owner.Configuration;
 
-        DrawSection("창", first: true);
-        using (var form = BeginForm("##windowForm"))
+        SettingsForm.Section("창", first: true);
+        using (var form = SettingsForm.Begin("##windowForm", FormLabels))
         {
             if (form.Success)
             {
-                FormRow(PlacementLabel, "보내기 화면을 받은 채팅 아래에 붙이거나, 따로 옮기고 크기를 정할 수 있는 창으로 뗍니다.");
+                SettingsForm.Row(PlacementLabel, "보내기 화면을 받은 채팅 아래에 붙이거나, 따로 옮기고 크기를 정할 수 있는 창으로 뗍니다.");
                 DrawSendPlacement(config);
 
-                FormRow(HideWithChatLabel,
+                SettingsForm.Row(HideWithChatLabel,
                     "켜 두면 로딩 화면, 타이틀·캐릭터 선택 화면처럼 게임 채팅창이 사라지는 동안 이 창도 숨깁니다. " +
                     "컷신·단체 사진(GPose)·UI 숨기기 중에는 이 설정과 상관없이 숨겨집니다.");
                 DrawCheckbox("##showOnlyWithGameChat", config.ShowOnlyWithGameChat, v => config.ShowOnlyWithGameChat = v, config);
             }
         }
 
-        DrawSection("한국어 입력");
-        using (var form = BeginForm("##inputForm"))
+        SettingsForm.Section("한국어 입력");
+        using (var form = SettingsForm.Begin("##inputForm", FormLabels))
         {
             if (form.Success)
             {
-                FormRow(FocusHotkeyLabel,
+                SettingsForm.Row(FocusHotkeyLabel,
                     "게임 화면에서 누르면 보내기 창을 열고 한국어 입력칸으로 갑니다. 입력칸에서 한 번 더 누르거나 글을 보내면 " +
                     "입력칸에서 빠져나와 바로 게임을 조작할 수 있습니다. 같이 누르는 키 없이 글자 키를 고르면 게임 채팅에 그 글자를 쓸 때도 반응합니다.\n" +
                     "입력칸에 있는 동안에는 게임 단축키 설정의 채팅 채널 단축키(예: Alt+P 파티, Alt+R 귓속말 답장)로 채널을 바꿀 수 있습니다.");
@@ -440,7 +438,7 @@ internal sealed class MainWindow : StyledWindow, IDisposable
                     config.FocusInputKey = key;
                 }, config);
 
-                FormRow(HistoryHotkeyLabel,
+                SettingsForm.Row(HistoryHotkeyLabel,
                     "입력하는 동안 전에 보낸 글 가운데 이어지는 것이 흐린 글자로 보이면, 이 키로 그 글을 채웁니다. " +
                     "끄면 흐린 글자도 보이지 않습니다. 같이 누르는 키 없이 Tab 을 고르면 정형문 후보가 없을 때만 채웁니다.");
                 DrawHotkey("history", config.HistoryCompleteModifier, config.HistoryCompleteKey, (modifier, key) =>
@@ -449,87 +447,46 @@ internal sealed class MainWindow : StyledWindow, IDisposable
                     config.HistoryCompleteKey = key;
                 }, config);
 
-                FormRow(AutoTranslateLabel,
+                SettingsForm.Row(AutoTranslateLabel,
                     "게임 채팅처럼 말을 치고 Tab 을 누르면 자동 번역 정형문 후보가 입력칸 아래에 뜹니다. ↑↓ 로 고르고 Tab·Enter 로 넣습니다. " +
                     "정형문은 받는 사람 화면에 그 사람의 언어로 보이고, 번역할 때 고치지 않고 그대로 둡니다.");
                 ImGui.AlignTextToFramePadding();
                 ImGui.TextColored(DimColor, "Tab (게임과 같음)");
 
-                FormRow(SentHistoryLabel,
+                SettingsForm.Row(SentHistoryLabel,
                     "한국어 입력칸에서 ↑·↓ 로 불러오고, 입력할 때 흐린 글자로 이어 보여 주는 글입니다. " +
                     $"보낸 한국어 글을 최근 {SentHistory.MaxCount}개까지 이 컴퓨터의 플러그인 설정 파일에 남깁니다.");
                 DrawSentHistory();
 
-                FormRow(KeepImeLabel,
+                SettingsForm.Row(KeepImeLabel,
                     "Windows 11 의 한국어 입력기는 알트탭으로 게임에 돌아올 때마다 영어로 바뀝니다. 켜 두면 게임을 떠나기 전의 " +
                     "한/영 상태로 되돌리고, 영문이 전각으로 나오거나 일본어 입력처럼 바뀐 상태도 바로잡습니다.");
                 DrawCheckbox("##keepImeMode", config.KeepImeModeOnRefocus, v => config.KeepImeModeOnRefocus = v, config);
             }
         }
 
-        DrawSection("받은 채팅");
-        using (var form = BeginForm("##chatForm"))
+        SettingsForm.Section("받은 채팅");
+        using (var form = SettingsForm.Begin("##chatForm", FormLabels))
         {
             if (form.Success)
             {
-                FormRow(ShowOriginalLabel,
+                SettingsForm.Row(ShowOriginalLabel,
                     "끄면 번역한 줄은 원문 대신 번역문만 보입니다. 원문은 줄에 마우스를 올리면 볼 수 있고, 누르면 복사됩니다.");
                 DrawCheckbox("##showOriginal", config.ShowOriginalText, v => config.ShowOriginalText = v, config);
 
-                FormRow(SenderNameLabel, "받은 채팅에 보이는 이름만 바뀝니다. 귓속말 답장에는 늘 전체 이름을 씁니다.");
+                SettingsForm.Row(SenderNameLabel, "받은 채팅에 보이는 이름만 바뀝니다. 귓속말 답장에는 늘 전체 이름을 씁니다.");
                 DrawSenderNameStyle(config);
 
-                FormRow(UnreadDotLabel, "보고 있지 않은 채팅 탭에 새 대화가 오면 탭 이름 옆에 붙는 점의 색입니다.");
+                SettingsForm.Row(UnreadDotLabel, "보고 있지 않은 채팅 탭에 새 대화가 오면 탭 이름 옆에 붙는 점의 색입니다.");
                 DrawUnreadDotColor(config);
 
-                FormRow(TranslateChannelsLabel, "끈 채널의 대화도 채팅에는 그대로 보이고, 번역만 하지 않습니다.");
+                SettingsForm.Row(TranslateChannelsLabel, "끈 채널의 대화도 채팅에는 그대로 보이고, 번역만 하지 않습니다.");
                 DrawTranslateChannels(config);
             }
         }
 
-        DrawSection("채팅 탭");
+        SettingsForm.Section("채팅 탭");
         DrawChatTabSettings(config);
-    }
-
-    /// <summary>묶음 제목과 그 아래 구분선. 첫 묶음이 아니면 위를 띄운다</summary>
-    private static void DrawSection(string title, bool first = false)
-    {
-        if (!first)
-            ImGuiHelpers.ScaledDummy(10);
-        ImGui.TextColored(TranslationColor, title);
-        ImGui.Separator();
-        ImGuiHelpers.ScaledDummy(2);
-    }
-
-    /// <summary>[이름표] [컨트롤] 두 열의 표. 이름표 열은 설정 탭의 모든 이름표에 맞춘 같은 폭이다</summary>
-    private static ImRaii.TableDisposable BeginForm(string id)
-    {
-        var table = ImRaii.Table(id, 2, ImGuiTableFlags.None);
-        if (table.Success)
-        {
-            var help = ImGui.GetStyle().ItemSpacing.X + Layout.TextWidth(HelpMark);
-            var labelWidth = FormLabels.Max(Layout.TextWidth) + help;
-            ImGui.TableSetupColumn("##label", ImGuiTableColumnFlags.WidthFixed, labelWidth);
-            ImGui.TableSetupColumn("##control", ImGuiTableColumnFlags.WidthStretch);
-        }
-        return table;
-    }
-
-    /// <summary>표의 새 줄: 이름표와 (?) 설명을 그리고 컨트롤 칸으로 옮긴다</summary>
-    private static void FormRow(string label, string help)
-    {
-        ImGui.TableNextRow();
-        ImGui.TableNextColumn();
-        ImGui.AlignTextToFramePadding();
-        ImGui.TextUnformatted(label);
-        ImGui.SameLine();
-        ImGui.TextColored(DimColor, HelpMark);
-        if (ImGui.IsItemHovered())
-        {
-            using var tooltip = ImRaii.Tooltip();
-            WrappedText.Draw(help, 420 * ImGuiHelpers.GlobalScale);
-        }
-        ImGui.TableNextColumn();
     }
 
     /// <summary>켜고 끄는 설정 하나 (이름표는 표의 왼쪽 칸에 있다)</summary>
@@ -742,16 +699,44 @@ internal sealed class MainWindow : StyledWindow, IDisposable
         }
     }
 
-    /// <summary>스타일 탭: 이 플러그인 창들에만 적용하는 폰트·창 스타일·색·불투명도</summary>
+    private const string FontLabel = "폰트";
+    private const string WindowStyleLabel = "창 스타일";
+    private const string MasterOpacityLabel = "일괄 불투명도";
+    private const string BackgroundLabel = "배경";
+
+    // 스타일 탭의 이름표들 — 두 묶음의 이름표 열 폭을 같게 맞춘다
+    private static readonly string[] StyleLabels =
+        [FontLabel, WindowStyleLabel, MasterOpacityLabel, BackgroundLabel, .. CustomColors.Groups.Select(g => g.Label)];
+
+    /// <summary>스타일 탭: 이 플러그인 창들에만 적용하는 폰트·창 스타일(모양 묶음)과 색·불투명도(색 묶음)</summary>
     private void DrawStyleSettings()
     {
         var config = Owner.Configuration;
 
-        DrawFontSettings(config);
+        SettingsForm.Section("모양", first: true);
+        using (var form = SettingsForm.Begin("##lookForm", StyleLabels))
+        {
+            if (form.Success)
+            {
+                SettingsForm.Row(FontLabel,
+                    "이 플러그인 창들의 폰트와 크기입니다. Dalamud 폰트 선택 창에서 설치된 Windows 폰트·Dalamud 폰트·게임 폰트를 고릅니다. " +
+                    "고른 폰트에 없는 한글·일본어·게임 기호는 다른 폰트로 채웁니다.");
+                DrawFontSettings(config);
 
-        ImGuiHelpers.ScaledDummy(8);
+                SettingsForm.Row(WindowStyleLabel,
+                    "이 플러그인 창에만 적용할 Dalamud 스타일입니다. 'Dalamud 용으로 복사' 를 누른 뒤 Dalamud 설정 > 스타일 편집기에서 " +
+                    "클립보드에서 가져오기를 누르면 다른 Dalamud 창에도 쓸 수 있습니다.");
+                DrawWindowStyle(config);
+            }
+        }
 
-        ImGui.TextUnformatted("창 스타일");
+        SettingsForm.Section("색·불투명도");
+        DrawColorSettings(config);
+    }
+
+    /// <summary>[창 스타일 목록] [Dalamud 용으로 복사]</summary>
+    private void DrawWindowStyle(Configuration config)
+    {
         const string followDalamud = "Dalamud 설정 따르기";
         ImGui.SetNextItemWidth(Layout.ComboWidth(Owner.WindowStyles.All.Select(s => s.Name).Append(followDalamud)));
         using (var combo = ImRaii.Combo("##windowStyle", config.WindowStyleName ?? followDalamud))
@@ -782,24 +767,29 @@ internal sealed class MainWindow : StyledWindow, IDisposable
             if (ImGui.Button(copyLabel))
                 ImGui.SetClipboardText(selectedStyle.Serialize());
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("이 스타일을 클립보드에 복사합니다. Dalamud 설정 > 스타일 편집기에서 클립보드에서 가져오기를 누르면 다른 Dalamud 창에도 쓸 수 있습니다");
+                ImGui.SetTooltip("이 스타일을 클립보드에 복사합니다");
         }
         if (config.WindowStyleName is not null && selectedStyle is null)
             WrappedText.Draw($"'{config.WindowStyleName}' 스타일을 찾지 못해 Dalamud 설정을 따릅니다.", ErrorColor);
-        ImGuiHelpers.ScaledDummy(8);
-
-        DrawColorSettings(config);
     }
 
     /// <summary>
-    /// 배경·컨트롤마다 [색] [불투명도] [초기화] 이름. 맨 위 일괄 불투명도는 배경과, 글자를 뺀 모든 묶음의 불투명도를 한 번에 맞춘다.
+    /// 표의 줄마다 [이름표] [색] [불투명도] [초기화]. 맨 위 일괄 불투명도는 배경과, 글자를 뺀 모든 묶음의 불투명도를 한 번에 맞춘다.
     /// 지정하지 않은 값은 지금 스타일 값에서 시작한다 (Draw 안이라 고른 스타일·정해 둔 값이 이미 적용돼 있다)
     /// </summary>
     private static void DrawColorSettings(Configuration config)
     {
-        ImGui.TextUnformatted("색·불투명도");
+        using var form = SettingsForm.Begin("##colorForm", StyleLabels);
+        if (!form.Success)
+            return;
 
         // 일괄 불투명도 — 움직이면 각 줄의 불투명도를 이 값으로 맞춘다. 맞춘 뒤 줄마다 따로 다듬을 수 있다
+        SettingsForm.Row(MasterOpacityLabel,
+            "배경과, 글자를 뺀 모든 항목의 불투명도를 한 번에 맞춥니다. 맞춘 뒤 줄마다 따로 다듬을 수 있습니다. " +
+            "초기화는 불투명도만 되돌리고, 골라 둔 색은 줄마다의 초기화로 지웁니다.");
+        // 색 칸 폭만큼 비워 아래 줄들의 불투명도 슬라이더와 세로로 맞춘다
+        ImGui.Dummy(new Vector2(ImGui.GetFrameHeight(), ImGui.GetFrameHeight()));
+        ImGui.SameLine();
         var master = (config.MasterOpacity ?? 1f) * 100f;
         ImGui.SetNextItemWidth(Layout.FitWidth(OpacitySliderWidth));
         if (ImGui.SliderFloat("##masterAlpha", ref master, 0f, 100f, "%.0f%%"))
@@ -828,16 +818,11 @@ internal sealed class MainWindow : StyledWindow, IDisposable
                 config.Save();
             }
         }
-        const string masterLabel = "일괄 불투명도 (글자 제외)";
-        Layout.SameLineIfFits(Layout.TextWidth(masterLabel));
-        ImGui.TextUnformatted(masterLabel);
-
-        ImGuiHelpers.ScaledDummy(2);
 
         // 배경: 색은 WindowBg, 불투명도는 Window.BgAlpha (PreDraw)
         var styleBg = ImGui.GetStyle().Colors[(int)ImGuiCol.WindowBg];
         DrawColorRow(
-            "bg", "배경",
+            "bg", BackgroundLabel,
             config.BackgroundColor ?? new Vector3(styleBg.X, styleBg.Y, styleBg.Z),
             config.BackgroundOpacity ?? styleBg.W,
             config.BackgroundColor is not null || config.BackgroundOpacity is not null,
@@ -869,7 +854,6 @@ internal sealed class MainWindow : StyledWindow, IDisposable
                 },
                 config);
         }
-
     }
 
     /// <summary>
@@ -877,10 +861,9 @@ internal sealed class MainWindow : StyledWindow, IDisposable
     /// </summary>
     private void DrawFontSettings(Configuration config)
     {
-        ImGui.TextUnformatted("폰트");
         // 폰트 이름은 길어서 자기 줄에서 줄바꿈하고, 버튼은 그 아래에 둔다
-        using (ImRaii.PushIndent())
-            WrappedText.Draw(config.WindowFont is { } spec ? spec.ToLocalizedString("ko-KR") : "Dalamud 기본", DimColor);
+        ImGui.AlignTextToFramePadding();
+        WrappedText.Draw(config.WindowFont is { } spec ? spec.ToLocalizedString("ko-KR") : "Dalamud 기본", DimColor);
         using (ImRaii.Disabled(_fontChooserOpen))
         {
             if (ImGui.Button("폰트 고르기"))
@@ -926,11 +909,12 @@ internal sealed class MainWindow : StyledWindow, IDisposable
 
     private static float OpacitySliderWidth => 120 * ImGuiHelpers.GlobalScale;
 
-    /// <summary>[색] [불투명도] [초기화] 이름 한 줄. 값을 바꾸면 setColor·setOpacity 로 넣고, 손을 떼면 저장한다</summary>
+    /// <summary>표의 한 줄: [이름표] [색] [불투명도] [초기화]. 값을 바꾸면 setColor·setOpacity 로 넣고, 손을 떼면 저장한다</summary>
     private static void DrawColorRow(
         string id, string label, Vector3 color, float opacity, bool customized,
         Action<Vector3> setColor, Action<float> setOpacity, Action reset, Configuration config)
     {
+        SettingsForm.Row(label);
         if (ImGui.ColorEdit3($"##color{id}", ref color, ImGuiColorEditFlags.NoInputs))
             setColor(color);
         if (ImGui.IsItemDeactivatedAfterEdit())
@@ -954,8 +938,6 @@ internal sealed class MainWindow : StyledWindow, IDisposable
                 config.Save();
             }
         }
-        Layout.SameLineIfFits(Layout.TextWidth(label));
-        ImGui.TextUnformatted(label);
     }
 
 }
