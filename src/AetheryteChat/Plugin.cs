@@ -88,7 +88,7 @@ public sealed class Plugin : IDalamudPlugin
         SampleLog = new SampleLog(Configuration.SampleLogDirectory);
         TranslationQueue = new TranslationQueue(
             CreateTranslator, channel => TranslateChannels.IsEnabled(Configuration, channel), SampleLog);
-        ChatListener = new ChatListener(ChatGui, OnChatLine, SampleLog.RememberName);
+        ChatListener = new ChatListener(ChatGui, OnChatLine, SampleLog.RememberName, () => PlayerState.CharacterName);
         SendPanel = new SendPanel(this);
         _mainWindow = new MainWindow(this);
         SendWindow = new SendWindow(this);

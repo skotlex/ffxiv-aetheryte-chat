@@ -142,17 +142,21 @@ internal sealed class ChatListener : IDisposable
     private readonly IChatGui _chatGui;
     private readonly Action<ChatLine> _onLine;
     private readonly Action<string>? _onPlayerName;
+    private readonly Func<string?>? _localPlayerName;
     private readonly Lock _lock = new();
     private readonly LinkedList<ChatLine> _lines = new();
     private long _lastSequence; // 지워도 되돌리지 않는다 — 탭마다 적어 둔 '어디까지 봤는지' 가 어긋나지 않게
 
     /// <param name="onLine">새 줄이 들어올 때 게임 스레드에서 불린다. 오래 걸리는 일을 하면 안 된다.</param>
     /// <param name="onPlayerName">보낸 사람의 이름('이름 성', 서버 빼고)을 알게 될 때 게임 스레드에서 불린다 (표본 기록의 이름 가리기)</param>
-    public ChatListener(IChatGui chatGui, Action<ChatLine> onLine, Action<string>? onPlayerName = null)
+    /// <param name="localPlayerName">내 캐릭터 이름('이름 성'). 게임은 내가 보낸 줄의 이름에 플레이어 정보를 붙이지 않아 이것으로 찾는다</param>
+    public ChatListener(
+        IChatGui chatGui, Action<ChatLine> onLine, Action<string>? onPlayerName = null, Func<string?>? localPlayerName = null)
     {
         _chatGui = chatGui;
         _onLine = onLine;
         _onPlayerName = onPlayerName;
+        _localPlayerName = localPlayerName;
         _chatGui.ChatMessageUnhandled += OnChatMessage;
     }
 
@@ -200,13 +204,14 @@ internal sealed class ChatListener : IDisposable
     /// 발신자 SeString 의 TextValue 는 이름과 서버 이름이 붙어 나온다 (게임은 그 사이에 서버 아이콘을 그린다).
     /// PlayerPayload 에서 이름·서버를 꺼내, 게임이 서버를 보여 준 경우(다른 서버 플레이어)만 '이름@서버' 로 만든다.
     /// 이름 앞의 기호(파티 번호 등)는 그대로 둔다. 이름을 찾지 못하면 나눈 이름은 null 이다.
+    /// 내가 보낸 줄은 PlayerPayload 가 없어 내 캐릭터 이름으로 찾는다 (내 이름에는 서버가 붙지 않는다).
     /// </summary>
     private (string Text, SenderName? Name) FormatSender(SeString sender)
     {
         var text = sender.TextValue;
         var player = sender.Payloads.OfType<PlayerPayload>().FirstOrDefault();
         if (player is null)
-            return (text, null);
+            return FormatOwnSender(text);
 
         var name = player.PlayerName;
         _onPlayerName?.Invoke(name);
@@ -218,6 +223,16 @@ internal sealed class ChatListener : IDisposable
         var world = player.World.ValueNullable?.Name.ExtractText() ?? "";
         var worldShown = world.Length > 0 && text.AsSpan(nameAt + name.Length).Trim().EndsWith(world, StringComparison.Ordinal);
         var parts = new SenderName(prefix, name, worldShown ? world : null);
+        return (parts.Format(SenderNameStyle.Full), parts);
+    }
+
+    /// <summary>이름 앞 기호(파티 번호 등)를 빼면 내 캐릭터 이름과 같은 줄만 나눈다</summary>
+    private (string Text, SenderName? Name) FormatOwnSender(string text)
+    {
+        var own = _localPlayerName?.Invoke();
+        if (string.IsNullOrEmpty(own) || !text.EndsWith(own, StringComparison.Ordinal))
+            return (text, null);
+        var parts = new SenderName(text[..^own.Length], own, null);
         return (parts.Format(SenderNameStyle.Full), parts);
     }
 }
