@@ -587,16 +587,19 @@ internal sealed partial class TranslationQueue : IDisposable
         if (groups.Count <= 1)
         {
             if (groups.Count == 1)
-                await TranslateOneAsync(groups[0].Text, groups[0].Items, translator, ct);
+                await TranslateOneAsync(groups[0].Text, groups[0].Items, translator, job.Queued, ct);
             return;
         }
 
         try
         {
+            var started = DateTime.UtcNow;
             if (await TranslateBatchAsync(translator, [.. groups.Select(g => g.Text)], ct) is { } result)
             {
+                var timing = new TranslationTiming(started - job.Queued, DateTime.UtcNow - started, result.ModelLoad);
+                LogTiming(timing, groups.Sum(g => g.Items.Count), result.Engine ?? translator.ShortName);
                 for (var i = 0; i < groups.Count; i++)
-                    Finish(groups[i].Text, groups[i].Items, translator, result.Texts[i], result.Engine);
+                    Finish(groups[i].Text, groups[i].Items, translator, result.Texts[i], result.Engine, timing);
                 return;
             }
         }
@@ -608,7 +611,7 @@ internal sealed partial class TranslationQueue : IDisposable
 
         // 두 번 모두 줄에 맞지 않는 답이었다 — 줄마다 번역한다
         foreach (var (text, items) in groups)
-            await TranslateOneAsync(text, items, translator, ct);
+            await TranslateOneAsync(text, items, translator, job.Queued, ct);
     }
 
     /// <summary>
@@ -635,13 +638,18 @@ internal sealed partial class TranslationQueue : IDisposable
     }
 
     /// <summary>원문 하나를 번역해 같은 원문의 줄들에 붙인다</summary>
+    /// <param name="queued">묶음을 대기열에 넣은 시각 (UTC). 도구를 부르기까지 기다린 시간을 잰다</param>
     private async Task TranslateOneAsync(
-        string text, List<(ChatLine Line, LineTranslation Target)> items, ITranslator translator, CancellationToken ct)
+        string text, List<(ChatLine Line, LineTranslation Target)> items, ITranslator translator, DateTime queued,
+        CancellationToken ct)
     {
         try
         {
+            var started = DateTime.UtcNow;
             var result = await translator.TranslateAsync(text, TranslationDirection.JaToKo, ct);
-            Finish(text, items, translator, result.Text, result.Engine);
+            var timing = new TranslationTiming(started - queued, DateTime.UtcNow - started, result.ModelLoad);
+            LogTiming(timing, items.Count, result.Engine ?? translator.ShortName);
+            Finish(text, items, translator, result.Text, result.Engine, timing);
         }
         catch (Exception e)
         {
@@ -649,13 +657,35 @@ internal sealed partial class TranslationQueue : IDisposable
         }
     }
 
+    /// <summary>
+    /// 받은 채팅을 띄우기까지 이보다 오래 걸리면 로그에 정보로 남긴다 (그보다 빠르면 디버그). 평소 Ollama 는 1초 안이다
+    /// </summary>
+    private static readonly TimeSpan SlowTranslation = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// 번역에 걸린 시간을 로그에 남긴다 — 늦었을 때 대기열·번역 도구·모델 올리기 가운데 어디서 늦었는지 가려낸다.
+    /// 채팅 내용이 로그 파일에 남지 않게 시간·줄 수·도구 이름만 적는다
+    /// </summary>
+    private static void LogTiming(TranslationTiming timing, int lines, string engine)
+    {
+        var total = timing.Wait + timing.Engine;
+        var load = timing.ModelLoad is { TotalSeconds: >= 0.5 } l ? $" (그중 모델 올리기 {l.TotalSeconds:0.0}초)" : "";
+        var message = $"받은 채팅 번역 {total.TotalSeconds:0.0}초 — 대기열 {timing.Wait.TotalSeconds:0.0}초, " +
+                      $"번역 도구 {timing.Engine.TotalSeconds:0.0}초{load}, {lines}줄, {engine}";
+        if (total >= SlowTranslation)
+            Plugin.Log.Information(message);
+        else
+            Plugin.Log.Debug(message);
+    }
+
     private void Finish(
-        string text, List<(ChatLine Line, LineTranslation Target)> items, ITranslator translator, string translated, string? engine)
+        string text, List<(ChatLine Line, LineTranslation Target)> items, ITranslator translator, string translated, string? engine,
+        TranslationTiming timing)
     {
         foreach (var (line, target) in items)
         {
             target.Complete(TranslationState.Done, translated, engine);
-            _sampleLog.Incoming(line.Channel, line.Message, engine ?? translator.ShortName, SampleLog.Done, translated);
+            _sampleLog.Incoming(line.Channel, line.Message, engine ?? translator.ShortName, SampleLog.Done, translated, timing: timing);
         }
         // 1순위 도구가 번역한 것만 기억한다 — 예비 도구의 번역이 1순위가 돌아온 뒤에도 계속 쓰이지 않게
         if ((engine ?? translator.ShortName) == translator.ShortName)
@@ -700,3 +730,9 @@ internal sealed partial class TranslationQueue : IDisposable
     [GeneratedRegex(@"[぀-ヿ㐀-䶿一-鿿ｦ-ﾟ]")]
     private static partial Regex JapaneseChars();
 }
+
+/// <summary>받은 채팅 한 번의 번역에 걸린 시간</summary>
+/// <param name="Wait">대기열에 넣고 번역 도구를 부르기까지 (같은 사람의 줄을 묶느라 기다린 시간 포함)</param>
+/// <param name="Engine">번역 도구를 불러 답을 받기까지 (예비 도구로 넘어간 시간 포함)</param>
+/// <param name="ModelLoad">그중 모델을 메모리에 올린 시간 (Ollama). 알 수 없으면 null</param>
+internal readonly record struct TranslationTiming(TimeSpan Wait, TimeSpan Engine, TimeSpan? ModelLoad);

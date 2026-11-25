@@ -171,9 +171,9 @@ public sealed class OllamaTranslator(OllamaOptions options) : ITranslator
         CancellationToken ct = default)
     {
         var userTurn = Prompts.UserTurn(text, options.Glossary.Match(text, direction), direction);
-        var (content, elapsed, input, output) =
+        var (content, elapsed, input, output, load) =
             await ChatAsync(Prompts.For(direction), userTurn, AnswerSchema.DeepClone(), ct);
-        return new TranslationResult(AnswerJson.ExtractTranslation(content), elapsed, input, output);
+        return new TranslationResult(AnswerJson.ExtractTranslation(content), elapsed, input, output) { ModelLoad = load };
     }
 
     /// <summary>
@@ -201,13 +201,19 @@ public sealed class OllamaTranslator(OllamaOptions options) : ITranslator
             },
             ["required"] = new JsonArray("translations"),
         };
-        var (content, elapsed, input, output) =
+        var (content, elapsed, input, output, load) =
             await ChatAsync(Prompts.ForBatch(direction), Prompts.BatchUserTurn(texts, terms, direction), schema, ct);
-        return new BatchTranslationResult(AnswerJson.ExtractTranslations(content, texts.Count, direction), elapsed, input, output);
+        return new BatchTranslationResult(AnswerJson.ExtractTranslations(content, texts.Count, direction), elapsed, input, output)
+        {
+            ModelLoad = load,
+        };
     }
 
-    /// <summary>지시문과 사용자 메시지로 /api/chat 을 한 번 부르고 답(message.content)을 돌려준다</summary>
-    private async Task<(string Content, TimeSpan Elapsed, long? Input, long? Output)> ChatAsync(
+    /// <summary>
+    /// 지시문과 사용자 메시지로 /api/chat 을 한 번 부르고 답(message.content)을 돌려준다.
+    /// Load 는 Ollama 가 이 요청에서 모델을 올리는 데 쓴 시간 (이미 올라가 있었으면 몇 ms)
+    /// </summary>
+    private async Task<(string Content, TimeSpan Elapsed, long? Input, long? Output, TimeSpan? Load)> ChatAsync(
         string systemPrompt, string userTurn, JsonNode format, CancellationToken ct)
     {
         var body = new JsonObject
@@ -262,9 +268,10 @@ public sealed class OllamaTranslator(OllamaOptions options) : ITranslator
 
         var input = JsonRead.Int64(root, "prompt_eval_count");
         var output = JsonRead.Int64(root, "eval_count");
+        TimeSpan? load = JsonRead.Int64(root, "load_duration") is { } ns ? TimeSpan.FromTicks(ns / 100) : null; // 나노초
 
         NotifyLoaded();
-        return (content, elapsed, input, output);
+        return (content, elapsed, input, output, load);
     }
 
     private static string Trim(string s) => s.Length <= 300 ? s.Trim() : s[..300].Trim() + "…";

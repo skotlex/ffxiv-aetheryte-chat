@@ -24,6 +24,9 @@ public sealed record TranslationResult(
     /// null 이면 부른 번역기 자신이다
     /// </summary>
     public string? Engine { get; init; }
+
+    /// <summary>이 요청에서 모델을 메모리에 올리는 데 쓴 시간 (Ollama 의 load_duration). 알려 주지 않는 도구는 null</summary>
+    public TimeSpan? ModelLoad { get; init; }
 }
 
 /// <param name="Texts">원문과 같은 순서, 같은 개수의 번역문</param>
@@ -38,6 +41,9 @@ public sealed record BatchTranslationResult(
 {
     /// <summary>실제로 번역한 도구의 ShortName (<see cref="TranslationResult.Engine"/> 과 같다). null 이면 부른 번역기 자신이다</summary>
     public string? Engine { get; init; }
+
+    /// <summary><see cref="TranslationResult.ModelLoad"/> 와 같다</summary>
+    public TimeSpan? ModelLoad { get; init; }
 }
 
 public interface ITranslator

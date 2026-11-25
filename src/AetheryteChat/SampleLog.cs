@@ -87,7 +87,10 @@ internal sealed class SampleLog : IDisposable
     /// 번역하지 못한 줄에 어떤 말이 있었는지까지 용어집을 고를 때 보게
     /// </summary>
     /// <param name="state"><see cref="Done"/>·<see cref="Failed"/>·<see cref="Skipped"/></param>
-    public void Incoming(XivChatType channel, string source, string engine, string state, string? output = null, bool cached = false)
+    /// <param name="timing">번역 도구로 번역했을 때 걸린 시간 (waitMs·ms·loadMs). 캐시·건너뜀·실패는 null</param>
+    public void Incoming(
+        XivChatType channel, string source, string engine, string state, string? output = null, bool cached = false,
+        TranslationTiming? timing = null)
     {
         if (!Enabled)
             return;
@@ -100,6 +103,9 @@ internal sealed class SampleLog : IDisposable
             ["state"] = state,
             ["cached"] = cached ? true : null,
             ["out"] = state == Done && output is not null ? Mask(output) : null,
+            ["waitMs"] = timing is { } w ? (int)w.Wait.TotalMilliseconds : null,
+            ["ms"] = timing is { } e ? (int)e.Engine.TotalMilliseconds : null,
+            ["loadMs"] = timing?.ModelLoad is { } l ? (int)l.TotalMilliseconds : null,
         });
     }
 
