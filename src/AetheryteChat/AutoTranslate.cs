@@ -33,6 +33,129 @@ internal static class AutoTranslateMarkers
     public static string Strip(string text) => text.Replace(Open.ToString(), "").Replace(Close.ToString(), "");
 
     /// <summary>
+    /// 받은 글을 정형문 자리에 따라 나눈 것. 정형문은 게임 클라이언트 언어(한글패치면 한국어)로 들어와 번역할 필요가 없다
+    /// </summary>
+    /// <param name="Head">글 앞에 붙은 정형문들 (표시와 공백까지 원문 그대로). 번역기에 넘기지 않는다</param>
+    /// <param name="Body">번역기에 넘길 가운데 글. 그 안의 정형문은 앞뒤 말과 이어지는 경우(던전 이름에 조사가 붙는 등)가 있어
+    /// 표시만 걷고 문구는 남겨 맥락으로 쓴다</param>
+    /// <param name="Tail">글 뒤에 붙은 정형문들. 번역기에 넘기지 않는다</param>
+    /// <param name="BodyTokens">가운데 글 속 정형문 (표시 안의 원문 그대로)</param>
+    private sealed record Layout(string Head, string Body, string Tail, List<string> BodyTokens);
+
+    /// <summary>
+    /// 받은 글을 나눈다. 앞뒤 정형문 가운데 홀로 선 것(<see cref="StandsAlone"/>)만 번역에서 뺀다 — 이름처럼 옆 말과
+    /// 이어지는 정형문을 빼면 「に行きませんか」만 번역해 뜻이 흐려진다. 정형문이 없거나 표시가 깨졌거나 번역할 글이 없으면 null
+    /// </summary>
+    private static Layout? LayOut(string message)
+    {
+        if (!Contains(message) || Split(message) is not { } parts)
+            return null;
+
+        var first = 0;
+        while (first < parts.Count && (IsBlank(parts[first]) || parts[first].IsToken && StandsAlone(parts, first, leading: true)))
+            first++;
+        var last = parts.Count - 1;
+        while (last > first && (IsBlank(parts[last]) || parts[last].IsToken && StandsAlone(parts, last, leading: false)))
+            last--;
+        var middle = parts.Skip(first).Take(last - first + 1).ToList();
+        if (!middle.Any(p => !p.IsToken && !IsBlank(p)))
+            return null;
+
+        static string Raw(IEnumerable<(string Text, bool IsToken)> ps) =>
+            string.Concat(ps.Select(p => p.IsToken ? Wrap(p.Text) : p.Text));
+
+        // 가운데 글 앞뒤의 공백은 앞뒤 정형문 쪽에 붙여 원문 간격을 지킨다 (정형문 표시 안의 공백은 그 정형문 몫이다)
+        var lead = middle[0].IsToken ? "" : middle[0].Text[..(middle[0].Text.Length - middle[0].Text.TrimStart().Length)];
+        var trail = middle[^1].IsToken ? "" : middle[^1].Text[middle[^1].Text.TrimEnd().Length..];
+        var head = Raw(parts.Take(first)) + lead;
+        var tail = trail + Raw(parts.Skip(last + 1));
+        var body = string.Concat(middle.Select(p => p.Text)).Trim();
+        return new Layout(head, body, tail, [.. middle.Where(p => p.IsToken).Select(p => p.Text)]);
+    }
+
+    private static bool IsBlank((string Text, bool IsToken) part) => !part.IsToken && string.IsNullOrWhiteSpace(part.Text);
+
+    /// <summary>
+    /// 앞(뒤)에 붙은 정형문이 옆 글과 떨어진 한 마디인지. 문구가 문장 부호로 끝나거나(「수고하셨습니다.」 같은 인사),
+    /// 이어지는 글이 문장 부호에서 갈라지면(「ありがとう！」 뒤) 홀로 선 것으로 본다
+    /// </summary>
+    private static bool StandsAlone(List<(string Text, bool IsToken)> parts, int index, bool leading)
+    {
+        static bool IsMark(char c) => char.IsPunctuation(c) || char.IsSymbol(c);
+
+        var phrase = parts[index].Text.Trim();
+        if (phrase.Length > 0 && IsMark(phrase[^1]))
+            return true;
+        var neighbor = leading ? index + 1 : index - 1;
+        if (neighbor < 0 || neighbor >= parts.Count)
+            return true;
+        if (parts[neighbor].IsToken)
+            return false;
+        var text = parts[neighbor].Text.Trim();
+        return text.Length == 0 || IsMark(leading ? text[0] : text[^1]);
+    }
+
+    /// <summary>
+    /// 받은 글을 번역기에 넘길 글로 바꾼다. 앞뒤에 붙은 정형문은 빼고, 가운데 정형문은 표시만 걷는다
+    /// (표시는 게임 기호 폰트의 사용자 정의 영역 글자라 번역기가 지워 버린다). 번역 뒤 <see cref="Rewrap"/> 으로 되살린다
+    /// </summary>
+    public static string ForTranslator(string message) =>
+        !Contains(message) ? message : LayOut(message)?.Body ?? Strip(message).Trim();
+
+    /// <summary>
+    /// 받은 글의 번역 결과에 정형문을 원문처럼 되살린다. 앞뒤 정형문은 원문 그대로 붙이고, 가운데 정형문은 번역 결과에서
+    /// 문구를 찾아 표시로 감싼다. 번역기가 가운데 문구를 바꿔 찾지 못하면 감싸지 않고 둔다.
+    /// 앞에서부터 이어 찾고, 없으면 처음부터 다시 찾는다 (번역기가 차례를 바꿨을 수 있어)
+    /// </summary>
+    public static string Rewrap(string original, string translated)
+    {
+        if (LayOut(original) is not { } layout)
+            return translated;
+        translated = Strip(translated).Trim();
+
+        var found = new List<(int Start, int Length, string Token)>();
+        var from = 0;
+        foreach (var token in layout.BodyTokens)
+        {
+            var phrase = token.Trim();
+            if (phrase.Length == 0)
+                continue;
+            var index = FindFree(translated, phrase, from, found);
+            if (index < 0)
+                index = FindFree(translated, phrase, 0, found);
+            if (index < 0)
+                continue;
+            found.Add((index, phrase.Length, token));
+            from = index + phrase.Length;
+        }
+
+        found.Sort((a, b) => a.Start.CompareTo(b.Start));
+        var result = new System.Text.StringBuilder(layout.Head);
+        var pos = 0;
+        foreach (var (start, length, token) in found)
+        {
+            result.Append(translated, pos, start - pos);
+            result.Append(Wrap(token)); // 원문의 표시 안 공백까지 그대로 — 원문 줄과 같게 보이게
+            pos = start + length;
+        }
+        result.Append(translated, pos, translated.Length - pos);
+        result.Append(layout.Tail);
+        return result.ToString();
+    }
+
+    /// <summary>이미 찾은 자리와 겹치지 않는 첫 위치</summary>
+    private static int FindFree(string text, string value, int from, List<(int Start, int Length, string Token)> taken)
+    {
+        for (var index = text.IndexOf(value, from, StringComparison.Ordinal); index >= 0;
+             index = text.IndexOf(value, index + 1, StringComparison.Ordinal))
+        {
+            if (!taken.Any(t => index < t.Start + t.Length && t.Start < index + value.Length))
+                return index;
+        }
+        return -1;
+    }
+
+    /// <summary>
     /// 글을 보통 글과 정형문으로 나눈다. 정형문은 표시 안의 문구다. 짝이 맞지 않는 표시가 있으면 null
     /// (입력칸에서 화살표 하나만 지운 경우)
     /// </summary>

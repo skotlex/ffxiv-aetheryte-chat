@@ -594,7 +594,8 @@ internal sealed partial class TranslationQueue : IDisposable
         try
         {
             var started = DateTime.UtcNow;
-            if (await TranslateBatchAsync(translator, [.. groups.Select(g => g.Text)], ct) is { } result)
+            if (await TranslateBatchAsync(translator, [.. groups.Select(g => AutoTranslateMarkers.ForTranslator(g.Text))], ct)
+                is { } result)
             {
                 var timing = new TranslationTiming(started - job.Queued, DateTime.UtcNow - started, result.ModelLoad);
                 LogTiming(timing, groups.Sum(g => g.Items.Count), result.Engine ?? translator.ShortName);
@@ -646,7 +647,7 @@ internal sealed partial class TranslationQueue : IDisposable
         try
         {
             var started = DateTime.UtcNow;
-            var result = await translator.TranslateAsync(text, TranslationDirection.JaToKo, ct);
+            var result = await translator.TranslateAsync(AutoTranslateMarkers.ForTranslator(text), TranslationDirection.JaToKo, ct);
             var timing = new TranslationTiming(started - queued, DateTime.UtcNow - started, result.ModelLoad);
             LogTiming(timing, items.Count, result.Engine ?? translator.ShortName);
             Finish(text, items, translator, result.Text, result.Engine, timing);
@@ -682,6 +683,7 @@ internal sealed partial class TranslationQueue : IDisposable
         string text, List<(ChatLine Line, LineTranslation Target)> items, ITranslator translator, string translated, string? engine,
         TranslationTiming timing)
     {
+        translated = AutoTranslateMarkers.Rewrap(text, translated); // 번역기에 넘길 때 걷어 낸 정형문 표시를 되살린다
         foreach (var (line, target) in items)
         {
             target.Complete(TranslationState.Done, translated, engine);
